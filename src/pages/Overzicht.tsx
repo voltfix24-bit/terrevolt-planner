@@ -48,6 +48,8 @@ import { assessPlanningRange, type PlanningWeek } from "@/lib/planning-safety";
 import { PlanningCleanupButton } from "@/components/PlanningCleanupButton";
 import { useOverviewData } from "@/hooks/use-overview-data";
 import { PageLoader } from "@/components/Loaders";
+import { NetCareMarker } from "@/components/NetCareMarker";
+import { buildNetCareDays, netCareBySlot } from "@/lib/overview-netcare";
 
 // ============== Constants ==============
 const SIDEBAR_W = 260;
@@ -368,6 +370,7 @@ export default function Overzicht() {
   const feestdagen = snapshot?.feestdagen ?? [];
   const afwezigheid = snapshot?.afwezigheid ?? [];
   const opdrachtgevers = (snapshot?.opdrachtgevers ?? []) as Opdrachtgever[];
+  const netCareDays = useMemo(() => buildNetCareDays(projecten, activiteiten, cellen, weken, opdrachtgevers), [projecten, activiteiten, cellen, weken, opdrachtgevers]);
 
   const [medewerkersOpen, setMedewerkersOpen] = useState(true);
   const [schakelOpen, setSchakelOpen] = useState(true);
@@ -3261,14 +3264,11 @@ export default function Overzicht() {
                   );
                   const plannedCount = group.projects.filter((project) => (projectSlotsFilled.get(project.id)?.size ?? 0) > 0).length;
                   return (
-                    <button
+                    <div
                       key={`group-${group.id}`}
-                      type="button"
                       onClick={() => toggleOpdrachtgeverGroup(group.id)}
-                      aria-expanded={!collapsed}
                       data-group-id={group.id}
                       data-group-side="planning"
-                      aria-label={`${group.naam} in de planning: ${collapsed ? "uitklappen" : "inklappen"}`}
                       title={collapsed
                         ? `${group.naam}: ${plannedCount} van ${group.projects.length} projecten met planning in de zichtbare periode`
                         : `${group.naam} inklappen`}
@@ -3280,6 +3280,8 @@ export default function Overzicht() {
                         background: "hsl(var(--primary) / 0.04)",
                       }}
                     >
+                      <button type="button" className="absolute inset-0" aria-expanded={!collapsed}
+                        aria-label={`${group.naam} in de planning: ${collapsed ? "uitklappen" : "inklappen"}`} />
                       <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_GROUP} />
                       {collapsed && summarySegments.map((segment, index) => {
                         const left = segment.startSlot * cellW + 2;
@@ -3304,7 +3306,12 @@ export default function Overzicht() {
                           </span>
                         );
                       })}
-                    </button>
+                      {collapsed && [...netCareBySlot(netCareDays, new Set(group.projects.map(project => project.id)), slots)].map(([index, days]) => (
+                        <div key={`netcare-${index}`} className="absolute bottom-0" style={{ left: index * cellW + (cellW - 24) / 2 }}>
+                          <NetCareMarker days={days} compact />
+                        </div>
+                      ))}
+                    </div>
                   );
                 }
 
@@ -3343,6 +3350,11 @@ export default function Overzicht() {
                       }
                     >
                       <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_PROJECT} />
+                      {[...netCareBySlot(netCareDays, new Set([p.id]), slots)].map(([index, days]) => (
+                        <div key={`netcare-${index}`} className="absolute bottom-0" style={{ left: index * cellW + (cellW - 24) / 2 }}>
+                          <NetCareMarker days={days} />
+                        </div>
+                      ))}
                       {(() => {
                         const isDragging = drag?.projectId === p.id;
                         const dragDx = isDragging ? drag!.dx : 0;

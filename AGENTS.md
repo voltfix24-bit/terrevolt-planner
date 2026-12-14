@@ -1,5 +1,7 @@
 # Architecture rules
 
+- Keep exact-activity Circet NetCare day projection and zoom aggregation pure in `src/lib/overview-netcare.ts`; the shared text marker is read-only, never infers confirmed times, and stops row navigation/drag events.
+
 - Overview rolling month/quarter slots retain ISO year on every week/day pair and lookup; generate consecutive weeks with `consecutiveIsoWeeks` so dates, planning, holidays and capacity agree across year boundaries.
 
 - Keep Gantt export safety, selected-period chronological project sorting, grouping, and pagination as pure functions in `src/lib/gantt-export.ts`; sort globally before chunking and within customer groups for internal exports so isolation and consistent page composition remain unit-testable.

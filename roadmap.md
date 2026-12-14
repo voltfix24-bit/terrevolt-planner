@@ -1,5 +1,10 @@
 # Roadmap
 
+## Overzicht — subtiele NetCare N
+- [x] Alleen expliciete NetCare-activiteiten als unieke project/datum-markering, zonder gegevenswijzigingen
+- [x] Exacte datums/niveaus in projectrijen, ingeklapte groepen en bestaande mobiele dagkaarten
+- [x] Gerichte regressietests, volledige suite, typecheck/build en browser-QA op /overzicht (282 tests; desktop 1280×1800 en mobiel 390×844 met tijdelijke netwerkfixtures, >1000 rijen en cap 137; 25/26 februari en aparte locaties 7 april inclusief inklappen; echte brongegevens uitsluitend gelezen, betrokken cases ontbreken in dit draft; week-/maandaggregatie pure tests omdat bestaande zoomkeuze niet zichtbaar is)
+
 ## Overzicht — volledig en veilig laden
 - [x] Deterministische paginering en complete snapshots zonder gegevenswijzigingen
 - [x] Foutmelding, herladen en geïsoleerde jaar-/focuslezingen
