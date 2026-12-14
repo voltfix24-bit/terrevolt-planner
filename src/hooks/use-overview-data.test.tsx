@@ -1,0 +1,90 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { type ReactNode } from "react";
+import { useOverviewData } from "./use-overview-data";
+import { fetchOverviewSnapshot, type OverviewSnapshot } from "@/lib/overview-data";
+const identity = vi.hoisted(() => ({ id: "fixture-user" }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: identity.id } }) }));
+vi.mock("@/lib/overview-data", () => ({ fetchOverviewSnapshot: vi.fn() }));
+const fetch = vi.mocked(fetchOverviewSnapshot);
+const snapshot = (name: string) => ({ projecten: [{ id: name }], weken: [], activiteiten: [], cellen: [], monteurs: [], celMonteurs: [], feestdagen: [], afwezigheid: [], opdrachtgevers: [] }) as OverviewSnapshot;
+function wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+let client: QueryClient;
+beforeEach(() => { identity.id = "fixture-user"; fetch.mockReset(); client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }); });
+it("retains the complete snapshot on focus failure and replaces it only after retry succeeds", async () => {
+  fetch.mockResolvedValueOnce(snapshot("complete")).mockRejectedValueOnce(new Error("page two"));
+  const { result, unmount } = renderHook(() => useOverviewData(2026), { wrapper });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("complete"));
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(result.current.error).toBeTruthy());
+  expect(result.current.snapshot?.projecten[0].id).toBe("complete");
+  fetch.mockResolvedValueOnce(snapshot("retried"));
+  await act(async () => { await result.current.refresh(); });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("retried"));
+  expect(result.current.error).toBeNull();
+  unmount();
+});
+it("coalesces repeated focus/retry while reading and aborts obsolete years without accepting their result", async () => {
+  let finishOld!: (s: OverviewSnapshot) => void;
+  let oldSignal!: AbortSignal;
+  fetch.mockImplementationOnce((_year, signal) => { oldSignal = signal; return new Promise(resolve => { finishOld = resolve; }); });
+  const { result, rerender, unmount } = renderHook(({ year }) => useOverviewData(year), { wrapper, initialProps: { year: 2026 } });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  act(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); void result.current.refresh(); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fetch.mockResolvedValueOnce(snapshot("2027"));
+  rerender({ year: 2027 });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("2027"));
+  expect(oldSignal.aborted).toBe(true);
+  await act(async () => finishOld(snapshot("obsolete")));
+  expect(result.current.snapshot?.projecten[0].id).toBe("2027");
+  unmount();
+});
+it("keeps the previous year's complete snapshot when the new year fails", async () => {
+  fetch.mockResolvedValueOnce(snapshot("last-complete")).mockRejectedValueOnce(new Error("new-year failure"));
+  const { result, rerender, unmount } = renderHook(({ year }) => useOverviewData(year), { wrapper, initialProps: { year: 2026 } });
+  await waitFor(() => expect(result.current.snapshot).toBeDefined());
+  rerender({ year: 2027 });
+  await waitFor(() => expect(result.current.error).toBeTruthy());
+  expect(result.current.snapshot?.projecten[0].id).toBe("last-complete");
+  unmount();
+});
+
+it("never shows a previous account's snapshot", async () => {
+  fetch.mockResolvedValueOnce(snapshot("private-first-user")).mockRejectedValueOnce(new Error("different user read failed"));
+  const { result, rerender, unmount } = renderHook(() => useOverviewData(2026), { wrapper });
+  await waitFor(() => expect(result.current.snapshot).toBeDefined());
+  identity.id = "another-fixture-user";
+  rerender();
+  expect(result.current.snapshot).toBeUndefined();
+  await waitFor(() => expect(result.current.error).toBeTruthy());
+  expect(result.current.snapshot).toBeUndefined();
+  unmount();
+});
+it("does not roll back on A to B to A with a failed final read", async () => {
+  fetch.mockResolvedValueOnce(snapshot("old-A")).mockResolvedValueOnce(snapshot("new-B")).mockRejectedValueOnce(new Error("A read failed"));
+  const { result, rerender, unmount } = renderHook(({ year }) => useOverviewData(year), { wrapper, initialProps: { year: 2026 } });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("old-A"));
+  rerender({ year: 2027 });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("new-B"));
+  rerender({ year: 2026 });
+  await waitFor(() => expect(result.current.error).toBeTruthy());
+  expect(result.current.snapshot?.projecten[0].id).toBe("new-B");
+  unmount();
+});
+it("queues a complete post-edit read behind an existing focus read", async () => {
+  let finishFocus!: (s: OverviewSnapshot) => void;
+  fetch.mockResolvedValueOnce(snapshot("initial")).mockImplementationOnce(() => new Promise(resolve => { finishFocus = resolve; })).mockResolvedValueOnce(snapshot("after-edit"));
+  const { result, unmount } = renderHook(() => useOverviewData(2026), { wrapper });
+  await waitFor(() => expect(result.current.snapshot).toBeDefined());
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  let refreshed!: Promise<unknown>;
+  act(() => { refreshed = result.current.refreshAfterEdit(); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => { finishFocus(snapshot("before-edit")); await refreshed; });
+  await waitFor(() => expect(result.current.snapshot?.projecten[0].id).toBe("after-edit"));
+  expect(fetch).toHaveBeenCalledTimes(3);
+  unmount();
+});

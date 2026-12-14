@@ -19,3 +19,5 @@
 - Keep mobile exceptions, activity labels, day sorting, concept resource-day subtotals and latent on-hold overlap pure in mobile-ux.ts with regression tests, so informational inactive records cannot leak into active counts.
 - Use MobileSignals for shared exception targets and activity legends, and one MobileWeekNavigation day grid aligned with calendar cell insets, so mobile views have consistent signals without changing desktop.
 - Keep mobile activity strip tokens synchronized with COLOR_MAP and their dynamic classes safelisted; use useMobileSlide for directional reduced-motion-safe transitions, so palette meaning survives production pruning and navigation motion remains consistent.
+
+- Overview reads use the year-keyed `useOverviewData` complete snapshot and `overview-data.ts` ID-tiebroken pagination; publish only after every page succeeds, retain the last complete snapshot on failure, and coalesce focus/retry reads so partial or obsolete reads never replace the Gantt.

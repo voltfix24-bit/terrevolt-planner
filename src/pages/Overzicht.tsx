@@ -46,6 +46,8 @@ import {
 } from "@/lib/overview-opdrachtgever-groups";
 import { assessPlanningRange, type PlanningWeek } from "@/lib/planning-safety";
 import { PlanningCleanupButton } from "@/components/PlanningCleanupButton";
+import { useOverviewData } from "@/hooks/use-overview-data";
+import { PageLoader } from "@/components/Loaders";
 
 // ============== Constants ==============
 const SIDEBAR_W = 260;
@@ -356,14 +358,16 @@ export default function Overzicht() {
   const [scale, setScale] = useState<Scale>("maand");
   const [startWeek, setStartWeek] = useState<number>(initialIso.week);
 
-  const [projecten, setProjecten] = useState<Project[]>([]);
-  const [weken, setWeken] = useState<Week[]>([]);
-  const [activiteiten, setActiviteiten] = useState<Activiteit[]>([]);
-  const [cellen, setCellen] = useState<Cel[]>([]);
-  const [monteurs, setMonteurs] = useState<Monteur[]>([]);
-  const [celMonteurs, setCelMonteurs] = useState<CelMonteur[]>([]);
-  const [feestdagen, setFeestdagen] = useState<{ datum: string; naam: string }[]>([]);
-  const [afwezigheid, setAfwezigheid] = useState<{ monteur_id: string; datum_van: string; datum_tot: string; type: string; omschrijving: string | null }[]>([]);
+  const { snapshot, error: loadError, isFetching, refresh, refreshAfterEdit } = useOverviewData(jaar);
+  const projecten = (snapshot?.projecten ?? []) as Project[];
+  const weken = (snapshot?.weken ?? []) as Week[];
+  const activiteiten = (snapshot?.activiteiten ?? []) as Activiteit[];
+  const cellen = (snapshot?.cellen ?? []) as Cel[];
+  const monteurs = (snapshot?.monteurs ?? []) as Monteur[];
+  const celMonteurs = (snapshot?.celMonteurs ?? []) as CelMonteur[];
+  const feestdagen = snapshot?.feestdagen ?? [];
+  const afwezigheid = snapshot?.afwezigheid ?? [];
+  const opdrachtgevers = (snapshot?.opdrachtgevers ?? []) as Opdrachtgever[];
 
   const [medewerkersOpen, setMedewerkersOpen] = useState(true);
   const [schakelOpen, setSchakelOpen] = useState(true);
@@ -384,7 +388,6 @@ export default function Overzicht() {
   const [filterOpdrachtgeverId, setFilterOpdrachtgeverId] = useState<string>(() =>
     typeof window !== "undefined" ? window.localStorage.getItem(LS_FILTER_OPDRACHTGEVER) ?? "" : "",
   );
-  const [opdrachtgevers, setOpdrachtgevers] = useState<Opdrachtgever[]>([]);
   const [hiddenProjectIds, setHiddenProjectIds] = useState<Set<string>>(() => loadHiddenSet());
   const [showHidden, setShowHidden] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.localStorage.getItem(LS_SHOW_HIDDEN) === "1" : false,
@@ -644,61 +647,10 @@ export default function Overzicht() {
     return m;
   }, [slots]);
 
-  // ====== Fetch all data once (gedeelde fetch voor initial + focus) ======
-  const fetchAllData = useCallback(async (targetJaar: number, signal?: AbortSignal) => {
-    const [pRes, wRes, aRes, cRes, mRes, cmRes, fRes, afwRes, oRes] = await Promise.all([
-      supabase
-        .from("projecten")
-        .select("id, case_nummer, station_naam, status, jaar, created_at, gsu_datum, geu_datum, bouwkundig_benodigd, bouwkundig_dagen, asbest_benodigd, asbest_dagen, planning_sort_order, planning_sort_bucket, opdrachtgever_id")
-        .order("created_at", { ascending: true }),
-      supabase.from("project_weken").select("id, project_id, week_nr, jaar, positie"),
-      supabase.from("project_activiteiten").select("id, project_id, naam, capaciteit_type, positie"),
-      // Alleen cellen die echt gevuld zijn (kleur_code != null) — lege cellen worden nooit gerenderd op Overzicht.
-      supabase
-        .from("planning_cellen")
-        .select("id, activiteit_id, week_id, dag_index, kleur_code")
-        .not("kleur_code", "is", null),
-      supabase
-        .from("monteurs")
-        .select("id, naam, type, aanwijzing_ms, aanwijzing_ls, werkdagen")
-        .eq("actief", true)
-        .order("type", { ascending: false })
-        .order("naam", { ascending: true }),
-      supabase.from("cel_monteurs").select("cel_id, monteur_id"),
-      supabase
-        .from("feestdagen")
-        .select("datum, naam")
-        .in("jaar", [targetJaar - 1, targetJaar, targetJaar + 1]),
-      supabase
-        .from("monteur_afwezigheid")
-        .select("monteur_id, datum_van, datum_tot, type, omschrijving"),
-      supabase.from("opdrachtgevers").select("id, naam").order("naam", { ascending: true }),
-    ]);
-    if (signal?.aborted) return;
-    setProjecten((pRes.data ?? []) as Project[]);
-    setWeken((wRes.data ?? []) as Week[]);
-    setActiviteiten((aRes.data ?? []) as Activiteit[]);
-    setCellen((cRes.data ?? []) as Cel[]);
-    setMonteurs((mRes.data ?? []) as Monteur[]);
-    setCelMonteurs((cmRes.data ?? []) as CelMonteur[]);
-    setFeestdagen((fRes.data ?? []) as { datum: string; naam: string }[]);
-    setAfwezigheid((afwRes.data ?? []) as { monteur_id: string; datum_van: string; datum_tot: string; type: string; omschrijving: string | null }[]);
-    setOpdrachtgevers((oRes.data ?? []) as Opdrachtgever[]);
-  }, []);
-
-  // Initial load + her-fetch wanneer jaar wijzigt
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchAllData(jaar, controller.signal);
-    return () => controller.abort();
-  }, [jaar, fetchAllData]);
-
-  // Re-fetch wanneer het venster/tab focus krijgt (zo zien we wijzigingen vanuit Plannen direct)
-  useEffect(() => {
-    const onFocus = () => { void fetchAllData(jaar); };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [jaar, fetchAllData]);
+  // Existing editor callbacks refresh the same complete, year-keyed read.
+  const fetchAllData = useCallback(async (_targetJaar: number) => {
+    await refreshAfterEdit();
+  }, [refreshAfterEdit]);
 
   // Maps
   const projectById = useMemo(() => {
@@ -1901,6 +1853,14 @@ export default function Overzicht() {
   // ============== Render ==============
   const totalMonteurs = monteurs.length;
 
+  if (!snapshot) return <div className="font-sans">
+    <h1 className="font-display text-xl md:text-3xl font-bold tracking-tight text-foreground">Overzicht</h1>
+    {loadError ? <div role="alert" className="mt-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+      <p>Overzicht niet geladen. De planning kon niet volledig worden opgehaald.</p>
+      <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</Button>
+    </div> : <PageLoader label="Overzicht laden" />}
+  </div>;
+
   return (
     <div className="font-sans">
       <style>{`
@@ -1914,6 +1874,10 @@ export default function Overzicht() {
           background: rgba(16,185,129,0.3);
         }
       `}</style>
+      {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+        <span>{snapshot ? "Overzicht niet vernieuwd — je ziet de laatst volledig geladen planning." : "Overzicht niet geladen. De planning kon niet volledig worden opgehaald."}</span>
+        <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</Button>
+      </div>}
       {/* Page header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="font-display text-xl md:text-3xl font-bold tracking-tight text-foreground">

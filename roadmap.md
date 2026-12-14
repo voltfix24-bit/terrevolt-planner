@@ -1,5 +1,11 @@
 # Roadmap
 
+## Overzicht — volledig en veilig laden
+- [x] Deterministische paginering en complete snapshots zonder gegevenswijzigingen
+- [x] Foutmelding, herladen en geïsoleerde jaar-/focuslezingen
+- [x] Synthetische regressietests, browserfixture en typecheck/build (274 tests geslaagd; volledige build en automatische typecheck OK; >1000 weken/taken/cellen/ploegkoppelingen, lagere servercap, eerste/tweede-paginafout, focus/retry, accountscheiding, post-edit refresh en ISO-jaargrens gecontroleerd; browser uitsluitend netwerkfixtures, geen datawrites)
+- [x] Per-case Plannen alleen read-only geïnspecteerd: weken/taken per project gefilterd, cellen/ploegen per week-/cel-id, nog zonder paginering; theoretisch cap-risico bij >1000 per case, geen bewezen verlies in deze route; niet gewijzigd of geopend vanwege bestaande schrijfhandelingen bij laden
+
 ## Desktop Gantt — opdrachtgevergroepen
 - [x] Automatische groepering, projecttellers en bewaarde klapproepen
 - [x] Gelijk geschakelde linkerrijden en Gantt-planning met samenvattende groepsbalken
