@@ -37,6 +37,13 @@ import { useConfirm, describeShift } from "@/components/ConfirmDialog";
 import { setAuditLabel } from "@/lib/audit";
 import { normalizeProjectWeeks } from "@/lib/project-weken";
 import { buildProjectCellDates, compareOverviewProjects, computeBucketClient, planningCategory } from "@/lib/project-overview-sort";
+import {
+  combinedProjectSlots,
+  contiguousSlotSegments,
+  groupOverviewProjects,
+  parseCollapsedOverviewGroups,
+  type OverviewProjectGroup,
+} from "@/lib/overview-opdrachtgever-groups";
 import { assessPlanningRange, type PlanningWeek } from "@/lib/planning-safety";
 import { PlanningCleanupButton } from "@/components/PlanningCleanupButton";
 
@@ -46,6 +53,8 @@ const SIDEBAR_W_COLLAPSED = 48;
 const ROW_H_MONTEUR = 52;
 const ROW_H_PROJECT = 60;
 const ROW_H_ACTIVITEIT = 36;
+const ROW_H_GROUP = 44;
+const GROUP_CONTROLS_H = 30;
 const HEADER_H = 56;
 const DAYS_PER_WEEK = 5;
 const PILL_H_MONTEUR = 26;
@@ -144,6 +153,12 @@ interface Opdrachtgever {
 const LS_HIDDEN_PROJECTS = "overzicht.hiddenProjectIds";
 const LS_SHOW_HIDDEN = "overzicht.showHidden";
 const LS_FILTER_OPDRACHTGEVER = "overzicht.filterOpdrachtgeverId";
+const LS_COLLAPSED_GROUPS = "overzicht.collapsedOpdrachtgeverIds";
+
+function loadCollapsedGroups(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  return parseCollapsedOverviewGroups(window.localStorage.getItem(LS_COLLAPSED_GROUPS));
+}
 
 function loadHiddenSet(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -355,6 +370,7 @@ export default function Overzicht() {
   const [montageOpen, setMontageOpen] = useState(true);
   const [projectenOpen, setProjectenOpen] = useState(true);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
+  const [collapsedOpdrachtgeverGroups, setCollapsedOpdrachtgeverGroups] = useState<Set<string>>(() => loadCollapsedGroups());
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 768 : false,
   );
@@ -391,6 +407,10 @@ export default function Overzicht() {
       window.localStorage.removeItem(LS_FILTER_OPDRACHTGEVER);
     }
   }, [filterOpdrachtgeverId]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(LS_COLLAPSED_GROUPS, JSON.stringify([...collapsedOpdrachtgeverGroups]));
+  }, [collapsedOpdrachtgeverGroups]);
 
   const toggleProjectHidden = useCallback((projectId: string) => {
     setHiddenProjectIds((prev) => {
@@ -687,11 +707,6 @@ export default function Overzicht() {
     return m;
   }, [projecten]);
 
-  const opdrachtgeverNaamById = useMemo(
-    () => new Map(opdrachtgevers.map((opdrachtgever) => [opdrachtgever.id, opdrachtgever.naam] as const)),
-    [opdrachtgevers],
-  );
-
   const activiteitById = useMemo(() => {
     const m = new Map<string, Activiteit>();
     for (const a of activiteiten) m.set(a.id, a);
@@ -929,6 +944,27 @@ export default function Overzicht() {
     });
   }, [projecten, projectCellDates, todayMs, filterProjectId, filterStatus, filterOpdrachtgeverId]);
 
+  const groupedProjecten = useMemo(
+    () => groupOverviewProjects(visibleProjecten, opdrachtgevers),
+    [visibleProjecten, opdrachtgevers],
+  );
+  const projectDisplayItems = useMemo<Array<
+    | { type: "group"; group: OverviewProjectGroup<Project> }
+    | { type: "project"; project: Project }
+  >>(() => {
+    const items: Array<
+      | { type: "group"; group: OverviewProjectGroup<Project> }
+      | { type: "project"; project: Project }
+    > = [];
+    for (const group of groupedProjecten) {
+      items.push({ type: "group", group });
+      if (!collapsedOpdrachtgeverGroups.has(group.id)) {
+        for (const project of group.projects) items.push({ type: "project", project });
+      }
+    }
+    return items;
+  }, [groupedProjecten, collapsedOpdrachtgeverGroups]);
+
   // ====== Handmatige sortering (drag & drop binnen dezelfde bucket) ======
   const [dragProjectId, setDragProjectId] = useState<string | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
@@ -943,6 +979,7 @@ export default function Overzicht() {
     const a = projectBuckets.get(dragProjectId);
     const b = projectBuckets.get(overId);
     if (!a || a !== b) return; // andere bucket → geen drop toegestaan
+    if (projectById.get(dragProjectId)?.opdrachtgever_id !== projectById.get(overId)?.opdrachtgever_id) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     if (dragOverProjectId !== overId) setDragOverProjectId(overId);
@@ -961,6 +998,10 @@ export default function Overzicht() {
     const bucketB = projectBuckets.get(beforeProjectId);
     if (!bucketA || bucketA !== bucketB) {
       toast.error("Slepen tussen statussen of planning-categorieën is niet toegestaan.");
+      return;
+    }
+    if (projectById.get(movedId)?.opdrachtgever_id !== projectById.get(beforeProjectId)?.opdrachtgever_id) {
+      toast.error("Slepen tussen opdrachtgevers is niet toegestaan.");
       return;
     }
     try {
@@ -1187,6 +1228,15 @@ export default function Overzicht() {
       if (s.has(id)) s.delete(id);
       else s.add(id);
       return s;
+    });
+  };
+
+  const toggleOpdrachtgeverGroup = (id: string) => {
+    setCollapsedOpdrachtgeverGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
   };
 
@@ -1632,27 +1682,8 @@ export default function Overzicht() {
 
   // ====== Project bar segments (consecutive filled slots) ======
   const projectSegments = useCallback(
-    (projectId: string): { startSlot: number; endSlot: number }[] => {
-      const filled = projectSlotsFilled.get(projectId);
-      if (!filled) return [];
-      const segs: { startSlot: number; endSlot: number }[] = [];
-      let cur: { startSlot: number; endSlot: number } | null = null;
-      for (let i = 0; i < slots.length; i++) {
-        if (filled.has(i)) {
-          if (cur && cur.endSlot === i - 1) cur.endSlot = i;
-          else {
-            if (cur) segs.push(cur);
-            cur = { startSlot: i, endSlot: i };
-          }
-        } else {
-          if (cur) { segs.push(cur); cur = null; }
-        }
-      }
-      if (cur) segs.push(cur);
-      return segs.filter(
-        (s) => s.startSlot >= 0 && s.endSlot < slots.length && s.endSlot >= s.startSlot,
-      );
-    },
+    (projectId: string): { startSlot: number; endSlot: number }[] =>
+      contiguousSlotSegments(projectSlotsFilled.get(projectId) ?? new Set(), slots.length),
     [projectSlotsFilled, slots.length],
   );
 
@@ -2705,6 +2736,33 @@ export default function Overzicht() {
               );
             })()}
 
+            {!sidebarCollapsed && groupedProjecten.length > 0 && (
+              <div
+                className="flex items-center gap-1 px-2"
+                style={{
+                  height: GROUP_CONTROLS_H,
+                  borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
+                  borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
+                  background: "rgb(var(--fg-rgb) / 0.015)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCollapsedOpdrachtgeverGroups(new Set())}
+                  className="flex-1 rounded px-1.5 py-1 text-[9px] font-semibold text-muted-foreground hover:bg-fg/[0.05] hover:text-foreground"
+                >
+                  Alles uitklappen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedOpdrachtgeverGroups(new Set(groupedProjecten.map((group) => group.id)))}
+                  className="flex-1 rounded px-1.5 py-1 text-[9px] font-semibold text-muted-foreground hover:bg-fg/[0.05] hover:text-foreground"
+                >
+                  Alles inklappen
+                </button>
+              </div>
+            )}
+
             <div
               style={{
                 maxHeight: projectenOpen ? 99999 : 0,
@@ -2725,13 +2783,58 @@ export default function Overzicht() {
                 </div>
               )}
 
-              {visibleProjecten.map((p) => {
+              {projectDisplayItems.map((item) => {
+                if (item.type === "group") {
+                  const group = item.group;
+                  const collapsed = collapsedOpdrachtgeverGroups.has(group.id);
+                  return (
+                    <button
+                      key={`group-${group.id}`}
+                      type="button"
+                      onClick={() => toggleOpdrachtgeverGroup(group.id)}
+                      aria-expanded={!collapsed}
+                      data-group-id={group.id}
+                      data-group-side="labels"
+                      aria-label={`${group.naam}: ${collapsed ? "uitklappen" : "inklappen"}`}
+                      title={`${group.naam} — ${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}
+                      className="flex w-full items-center gap-2 pr-3 text-left hover:bg-fg/[0.05]"
+                      style={{
+                        height: ROW_H_GROUP,
+                        paddingLeft: sidebarCollapsed ? 8 : 10,
+                        borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
+                        borderBottom: "1px solid hsl(var(--primary) / 0.18)",
+                        borderLeft: "3px solid hsl(var(--primary))",
+                        background: "hsl(var(--primary) / 0.08)",
+                      }}
+                    >
+                      <ChevronRight
+                        className="h-3.5 w-3.5 shrink-0 text-primary"
+                        style={{
+                          transform: collapsed ? "rotate(0deg)" : "rotate(90deg)",
+                          transition: "transform 0.2s ease",
+                        }}
+                      />
+                      {!sidebarCollapsed && (
+                        <span className="min-w-0 flex-1 truncate text-[10px] font-extrabold uppercase tracking-wider text-foreground">
+                          {group.naam}
+                        </span>
+                      )}
+                      <span className="ml-auto shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-bold tabular-nums text-primary">
+                        {sidebarCollapsed ? group.projects.length : `${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}
+                      </span>
+                    </button>
+                  );
+                }
+
+                const p = item.project;
                 const expanded = expandedProjects.has(p.id);
                 const sc = statusColor(p.status);
                 const acts = activiteitenByProject.get(p.id) ?? [];
                 return (
                   <div
                     key={p.id}
+                    data-project-id={p.id}
+                    data-project-side="labels"
                     onDragOver={(e) => handleProjectDragOver(e, p.id)}
                     onDrop={(e) => handleProjectDrop(e, p.id)}
                     onDragEnd={handleProjectDragEnd}
@@ -2748,7 +2851,8 @@ export default function Overzicht() {
                       className="group relative flex cursor-pointer items-center gap-1.5 pr-2 hover:bg-fg/[0.03]"
                       style={{
                         height: ROW_H_PROJECT,
-                        paddingLeft: sidebarCollapsed ? 12 : 4,
+                        paddingLeft: sidebarCollapsed ? 12 : 14,
+                        paddingRight: sidebarCollapsed ? 8 : 50,
                         borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
                         borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
                         borderLeft: (() => {
@@ -2837,6 +2941,9 @@ export default function Overzicht() {
                                     fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
                                     whiteSpace: "nowrap",
                                     fontVariantNumeric: "tabular-nums",
+                                    minWidth: 0,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
                                   }}
                                 >
                                   {p.case_nummer}
@@ -2859,18 +2966,13 @@ export default function Overzicht() {
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
-                                maxWidth: sidebarW - 60,
+                                maxWidth: sidebarW - 92,
                                 lineHeight: 1.2,
                               }}
                               title={p.station_naam ?? ""}
                             >
                               {p.station_naam ?? "—"}
                             </p>
-                            {p.opdrachtgever_id && opdrachtgeverNaamById.get(p.opdrachtgever_id) && (
-                              <span className="mt-0.5 block truncate text-[9px] font-medium text-muted-foreground">
-                                {opdrachtgeverNaamById.get(p.opdrachtgever_id)}
-                              </span>
-                            )}
                             {/* GSU / GEU + optional BK/AS badges */}
                             {(p.gsu_datum || p.geu_datum || p.bouwkundig_benodigd === "ja" || p.asbest_benodigd === "ja") && (
                               <div
@@ -2961,7 +3063,7 @@ export default function Overzicht() {
                             ? "Tekst weer leesbaar maken"
                             : "Tekst onleesbaar maken (alleen voor jou — project blijft op zijn plek)"}
                           aria-label={hiddenProjectIds.has(p.id) ? "Tekst weer leesbaar maken" : "Tekst onleesbaar maken"}
-                          className="absolute right-5 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded hover:bg-fg/[0.08] transition-opacity"
+                          className="absolute right-6 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded hover:bg-fg/[0.08] transition-opacity"
                           style={{
                             opacity: hiddenProjectIds.has(p.id) ? 0.7 : 0,
                             color: hiddenProjectIds.has(p.id) ? "#10b981" : "rgb(var(--fg-rgb) / 0.55)",
@@ -3001,7 +3103,7 @@ export default function Overzicht() {
                             onClick={() => navigateToProject(p.id)}
                             className="flex cursor-pointer items-center gap-2 pr-2 hover:bg-fg/[0.03]"
                             style={{
-                              paddingLeft: 20,
+                              paddingLeft: 30,
                               height: ROW_H_ACTIVITEIT,
                               borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
                               borderBottom: isLastAct
@@ -3161,6 +3263,17 @@ export default function Overzicht() {
                 background: "rgb(var(--fg-rgb) / 0.03)",
               }}
             />
+            {!sidebarCollapsed && groupedProjecten.length > 0 && (
+              <div
+                aria-hidden
+                style={{
+                  height: GROUP_CONTROLS_H,
+                  width: totalGridWidth,
+                  borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
+                  background: "rgb(var(--fg-rgb) / 0.015)",
+                }}
+              />
+            )}
 
             <div
               style={{
@@ -3174,14 +3287,71 @@ export default function Overzicht() {
                 <div style={{ height: 60, width: totalGridWidth }} />
               )}
 
-              {visibleProjecten.map((p) => {
+              {projectDisplayItems.map((item) => {
+                if (item.type === "group") {
+                  const group = item.group;
+                  const collapsed = collapsedOpdrachtgeverGroups.has(group.id);
+                  const summarySegments = contiguousSlotSegments(
+                    combinedProjectSlots(group.projects.map((project) => project.id), projectSlotsFilled),
+                    slots.length,
+                  );
+                  const plannedCount = group.projects.filter((project) => (projectSlotsFilled.get(project.id)?.size ?? 0) > 0).length;
+                  return (
+                    <button
+                      key={`group-${group.id}`}
+                      type="button"
+                      onClick={() => toggleOpdrachtgeverGroup(group.id)}
+                      aria-expanded={!collapsed}
+                      data-group-id={group.id}
+                      data-group-side="planning"
+                      aria-label={`${group.naam} in de planning: ${collapsed ? "uitklappen" : "inklappen"}`}
+                      title={collapsed
+                        ? `${group.naam}: ${plannedCount} van ${group.projects.length} projecten met planning in de zichtbare periode`
+                        : `${group.naam} inklappen`}
+                      className="relative block text-left hover:bg-fg/[0.02]"
+                      style={{
+                        width: totalGridWidth,
+                        height: ROW_H_GROUP,
+                        borderBottom: "1px solid hsl(var(--primary) / 0.18)",
+                        background: "hsl(var(--primary) / 0.04)",
+                      }}
+                    >
+                      <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_GROUP} />
+                      {collapsed && summarySegments.map((segment, index) => {
+                        const left = segment.startSlot * cellW + 2;
+                        const width = (segment.endSlot - segment.startSlot + 1) * cellW - 4;
+                        return (
+                          <span
+                            key={index}
+                            data-group-summary={group.id}
+                            className="absolute flex items-center justify-center overflow-hidden whitespace-nowrap px-2 text-[9px] font-bold tabular-nums"
+                            style={{
+                              left,
+                              width,
+                              top: (ROW_H_GROUP - 20) / 2,
+                              height: 20,
+                              borderRadius: 4,
+                              background: "hsl(var(--primary) / 0.78)",
+                              color: "hsl(var(--primary-foreground))",
+                              border: "1px solid hsl(var(--primary))",
+                            }}
+                          >
+                            {width > 56 ? `${plannedCount}/${group.projects.length} gepland` : ""}
+                          </span>
+                        );
+                      })}
+                    </button>
+                  );
+                }
+
+                const p = item.project;
                 const expanded = expandedProjects.has(p.id);
                 const sc = statusColor(p.status);
                 const segs = projectSegments(p.id);
                 const acts = activiteitenByProject.get(p.id) ?? [];
                 const conflictSet = projectSlotConflicts.get(p.id);
                 return (
-                  <div key={p.id} style={{ filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
+                  <div key={p.id} data-project-id={p.id} data-project-side="planning" style={{ filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
                     {/* Project bar row */}
                     <div
                       onClick={(e) => {

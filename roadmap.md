@@ -1,5 +1,11 @@
 # Roadmap
 
+## Desktop Gantt — opdrachtgevergroepen
+- [x] Automatische groepering, projecttellers en bewaarde klapproepen
+- [x] Gelijk geschakelde linkerrijden en Gantt-planning met samenvattende groepsbalken
+- [x] Uniforme uitlijning zonder herhaalde opdrachtgeversnamen
+- [x] Pure regressietests, volledige tests, build en desktop browser-QA (264 tests; typecheck/build OK; echte data op 2538px en 1440px: 6 groepen, 56 uitgelijnde projecten, persistentie na reload, samenvattende balken, werkzaamheden en smalle projectkolom gecontroleerd; code-review schoon)
+
 ## Jaarwisseling planningoverzicht
 - [x] Doorlopende ISO-weken met het juiste jaar voor datums, planning en capaciteit
 - [x] Regressietests en browsercontrole van week 53 naar week 1 (245 tests geslaagd; automatische build OK; echte desktopweergave: 1 januari alleen in week 53, week 1 begint 4 januari 2027; geen paginafouten)
