@@ -1,5 +1,12 @@
 # Roadmap
 
+## Overzicht (desktop) — nieuwe interface
+- [x] Fase 1: eigen kleuren licht/donker, kop met periodeknoppen (3 wkn, 11 wkn, Kwartaal, Jaar), KPI-tegels, meldingen en monteur-tijdlijn met weekendkolom
+- [x] Fase 2: projectensectie met opdrachtgeverrijen, dagbelasting, statuspillen, gevulde/gestippelde/conflictblokken en activiteitregels met avatars
+- [x] Fase 3: alleen-lezen detailpaneel (sluitbaar), legenda, opdrachtgeverchips en afwerking
+- [x] Pure tests voor geometrie, labels, kleuren en tegels; volledige suite en browsercontrole met echte data, alleen lezen (296 tests; 1440/1600px licht en donker; links/rechts 0px verschil bij 57 projecten, ook met ingeklapte projectkolom; slepen tot en met de bevestiging en daar geannuleerd; geen schrijfverzoeken)
+- [ ] Open, wacht op keuze: afwezigheidsband in de monteurrij verschijnt niet (bestaande weeksleutel zonder jaar); menubalk links navy in licht thema vraagt een wijziging buiten deze pagina
+
 ## Projecten — volledige planning laden
 - [x] Alle projecten, opdrachtgevers, weken, activiteiten en gekleurde cellen deterministisch gepagineerd laden
 - [x] Alleen volledige snapshots publiceren, met Nederlandse foutmelding en opnieuw proberen zonder valse lege planning

@@ -1,0 +1,181 @@
+/* Overzicht (desktop) — eigen kleuren en klassen, alleen binnen .overzicht-v2. */
+.overzicht-v2 {
+  --ov-ground: #EEF2F7;
+  --ov-card: #FFFFFF;
+  --ov-surface: #E3EAF3;
+  --ov-line: #DCE4EE;
+  --ov-edge: #9FB3C8;
+  --ov-text: #081C33;
+  --ov-text2: #34506F;
+  --ov-text3: #5A7593;
+  --ov-primary: #18A84A;
+  --ov-primary-ink: #081C33;
+  --ov-warn: #F5B400;
+  --ov-warn-text: #7A5A00;
+  --ov-conflict: #E5484D;
+  --ov-conflict-text: #B42318;
+  --ov-ok-text: #146C34;
+  --ov-row-group: #F4F7FB;
+  --ov-row-act: #F8FAFD;
+  --ov-weekend: #EEF2F7;
+  --ov-avatar: #D5E0EE;
+  --ov-avatar-ink: #081C33;
+  --ov-track: #E3EAF3;
+  --ov-tint: 0.30;
+  --ov-tint-strong: 0.55;
+  --ov-tint-border: 0.95;
+  --ov-pill-gepland-bg: #DCF2E3;
+  --ov-pill-gepland-fg: #146C34;
+  --ov-pill-concept-bg: #E3EAF3;
+  --ov-pill-concept-fg: #34506F;
+  --ov-pill-hold-bg: #FBEFC9;
+  --ov-pill-hold-fg: #7A5A00;
+  --ov-pill-done-bg: #E9EDF2;
+  --ov-pill-done-fg: #5A7593;
+
+  /* Bestaande tokens binnen deze pagina laten meekleuren (globale waarden blijven ongemoeid). */
+  --fg-rgb: 8 28 51;
+  --surface-rgb: 255 255 255;
+  --surface-solid: #FFFFFF;
+  --background: 213 36% 95%;
+  --foreground: 212 73% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 212 73% 12%;
+  --muted-foreground: 212 24% 46%;
+  --primary: 141 75% 38%;
+  --primary-foreground: 212 73% 12%;
+  --border: 213 35% 90%;
+  --destructive: 358 75% 59%;
+
+  margin: -0.75rem;
+  padding: 24px 32px 32px;
+  min-height: 100vh;
+  box-sizing: border-box;
+  background: var(--ov-ground);
+  color: var(--ov-text);
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+@media (min-width: 768px) {
+  .overzicht-v2 { margin: -1.5rem; }
+}
+
+[data-theme="dark"] .overzicht-v2,
+.dark .overzicht-v2 {
+  --ov-ground: #0C2A4A;
+  --ov-card: #123459;
+  --ov-surface: #1A4675;
+  --ov-line: #1C4570;
+  --ov-edge: #4A6F96;
+  --ov-text: #FFFFFF;
+  --ov-text2: #C9DDF2;
+  --ov-text3: #9DB8D6;
+  --ov-warn-text: #F5C84C;
+  --ov-conflict-text: #FF9A9D;
+  --ov-ok-text: #7BD99A;
+  --ov-row-group: #10305A;
+  --ov-row-act: #0F2D52;
+  --ov-weekend: #0F2E50;
+  --ov-avatar: #2A5482;
+  --ov-avatar-ink: #FFFFFF;
+  --ov-track: #0C2A4A;
+  --ov-tint: 0.14;
+  --ov-tint-strong: 0.30;
+  --ov-tint-border: 0.55;
+  --ov-pill-gepland-bg: #1E5B3A;
+  --ov-pill-gepland-fg: #7BD99A;
+  --ov-pill-concept-bg: #1A4675;
+  --ov-pill-concept-fg: #C9DDF2;
+  --ov-pill-hold-bg: #5C4A12;
+  --ov-pill-hold-fg: #F5C84C;
+  --ov-pill-done-bg: #23405F;
+  --ov-pill-done-fg: #9DB8D6;
+
+  --fg-rgb: 255 255 255;
+  --surface-rgb: 18 52 89;
+  --surface-solid: #123459;
+  --background: 211 72% 17%;
+  --foreground: 0 0% 100%;
+  --card: 211 66% 21%;
+  --card-foreground: 0 0% 100%;
+  --muted-foreground: 212 41% 73%;
+  --primary: 141 75% 38%;
+  --primary-foreground: 212 73% 12%;
+  --border: 211 60% 27%;
+  --destructive: 358 75% 59%;
+}
+
+.overzicht-v2 .ov-mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.overzicht-v2 button { font-family: inherit; }
+.overzicht-v2 :focus-visible { outline: 2px solid var(--ov-primary); outline-offset: 2px; }
+
+/* Kop — ruimte houden voor de zwevende knop Ongedaan maken rechtsboven. */
+.overzicht-v2 .ov-header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+@media (min-width: 1024px) {
+  .overzicht-v2 .ov-header { padding-right: clamp(9rem, 12vw, 14rem); }
+}
+.overzicht-v2 .ov-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.15; color: var(--ov-text); }
+.overzicht-v2 .ov-sub { font-size: 14px; color: var(--ov-text3); margin-top: 2px; }
+
+.overzicht-v2 .ov-btn,
+.ov-btn-standalone {
+  height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent;
+  background: var(--ov-card); color: var(--ov-text);
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  cursor: pointer; transition: filter 0.12s ease, background 0.12s ease;
+}
+.overzicht-v2 .ov-btn:hover { filter: brightness(1.08); }
+.overzicht-v2 .ov-btn:disabled { opacity: 0.5; cursor: default; }
+.overzicht-v2 .ov-btn-icon { width: 44px; padding: 0; color: var(--ov-text2); }
+.overzicht-v2 .ov-btn-outline { background: transparent; border-color: var(--ov-edge); }
+.overzicht-v2 .ov-btn-primary { background: var(--ov-primary); color: var(--ov-primary-ink); font-weight: 700; }
+.overzicht-v2 .ov-btn-soft { background: var(--ov-surface); }
+.overzicht-v2 .ov-btn-sm { height: 32px; padding: 0 10px; border-radius: 9px; font-size: 13px; font-weight: 500; background: transparent; color: var(--ov-text2); }
+.overzicht-v2 .ov-btn-sm:hover { background: var(--ov-surface); filter: none; }
+
+.overzicht-v2 .ov-seg { display: flex; background: var(--ov-card); border-radius: 12px; padding: 4px; gap: 4px; }
+.overzicht-v2 .ov-seg button { height: 36px; padding: 0 12px; border-radius: 9px; font-size: 14px; color: var(--ov-text3); background: transparent; border: 0; cursor: pointer; white-space: nowrap; }
+.overzicht-v2 .ov-seg button[aria-pressed="true"] { background: var(--ov-surface); color: var(--ov-text); font-weight: 600; }
+
+/* Tegels */
+.overzicht-v2 .ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1100px) { .overzicht-v2 .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.overzicht-v2 .ov-kpi { background: var(--ov-card); border: 1px solid var(--ov-card); border-radius: 16px; padding: 16px 18px; min-width: 0; display: flex; flex-direction: column; }
+.overzicht-v2 .ov-kpi-label { font-size: 13px; color: var(--ov-text3); }
+.overzicht-v2 .ov-kpi-row { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; min-width: 0; }
+.overzicht-v2 .ov-kpi-num { font-size: 30px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.overzicht-v2 .ov-kpi-sub { font-size: 13px; color: var(--ov-text2); min-width: 0; }
+.overzicht-v2 .ov-kpi-text { font-size: 13px; color: var(--ov-text2); margin-top: 8px; }
+.overzicht-v2 .ov-kpi-conflict { background: rgb(229 72 77 / 0.12); border-color: rgb(229 72 77 / 0.45); }
+.overzicht-v2 .ov-kpi-link { margin-top: 6px; align-self: flex-start; min-height: 32px; font-size: 13px; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; color: var(--ov-conflict-text); text-decoration: underline; }
+.overzicht-v2 .ov-kpi-link[disabled] { color: var(--ov-ok-text); text-decoration: none; cursor: default; }
+
+/* Meldingen */
+.overzicht-v2 .ov-notice { border-radius: 14px; border: 1px solid rgb(245 180 0 / 0.45); background: rgb(245 180 0 / 0.10); }
+.overzicht-v2 .ov-notice > button { min-height: 44px; }
+
+/* Kaarten */
+.overzicht-v2 .ov-card { background: var(--ov-card); border-radius: 18px; }
+.overzicht-v2 .ov-dot { display: inline-block; border-radius: 50%; flex: none; }
+.overzicht-v2 .ov-avatar { border-radius: 50%; background: var(--ov-avatar); color: var(--ov-avatar-ink); font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+.overzicht-v2 .ov-avatar[data-conflict="1"] { background: var(--ov-conflict); color: #fff; }
+.overzicht-v2 .ov-pill { font-size: 10px; font-weight: 700; border-radius: 6px; padding: 1px 6px; white-space: nowrap; flex: none; }
+.overzicht-v2 .ov-badge { font-size: 11px; font-weight: 700; color: var(--ov-text2); border: 1px solid var(--ov-edge); border-radius: 6px; padding: 0 5px; line-height: 16px; flex: none; }
+.overzicht-v2 .ov-bang { flex: none; border-radius: 50%; background: var(--ov-conflict); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; line-height: 1; }
+.overzicht-v2 .ov-block { position: absolute; display: flex; align-items: center; gap: 5px; padding: 0 6px; min-width: 0; overflow: hidden; box-sizing: border-box; border-radius: 9px; cursor: pointer; color: var(--ov-text); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.overzicht-v2 .ov-block:hover,
+.overzicht-v2 .ov-hover:hover { filter: brightness(1.12); }
+.overzicht-v2 .ov-rowhover:hover { background: rgb(var(--fg-rgb) / 0.035); }
+.overzicht-v2 .ov-sectionlabel { font-size: 12px; font-weight: 700; color: var(--ov-text3); letter-spacing: 0.04em; text-transform: uppercase; }
+.overzicht-v2 .ov-count { font-size: 12px; font-weight: 700; background: var(--ov-surface); color: var(--ov-text); border-radius: 8px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.overzicht-v2 .ov-name2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.overzicht-v2 .overzicht-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
+.overzicht-v2 .overzicht-scroll::-webkit-scrollbar-track { background: transparent; }
+.overzicht-v2 .overzicht-scroll::-webkit-scrollbar-thumb { background: var(--ov-edge); border-radius: 10px; }
+
+.overzicht-v2 .ov-chip { min-height: 40px; padding: 0 14px; border-radius: 12px; background: var(--ov-card); border: 1px solid transparent; color: var(--ov-text); font-size: 13px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.overzicht-v2 .ov-chip[aria-pressed="true"] { border-color: var(--ov-primary); background: var(--ov-surface); font-weight: 600; }

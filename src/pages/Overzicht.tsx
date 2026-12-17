@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, EyeOff, GripVertical, PanelLeftClose, PanelLeftOpen, Printer, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, GripVertical, ListTree, PanelLeftClose, PanelLeftOpen, Printer, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -25,7 +25,6 @@ import {
   consecutiveIsoWeeks,
   formatDate,
   getMondayOfWeek,
-  initialen,
   weekDeltaIso,
 } from "@/lib/planning-types";
 import {
@@ -50,35 +49,48 @@ import { useOverviewData } from "@/hooks/use-overview-data";
 import { PageLoader } from "@/components/Loaders";
 import { NetCareMarker } from "@/components/NetCareMarker";
 import { buildNetCareDays, netCareBySlot } from "@/lib/overview-netcare";
+import {
+  WEEK_GAP, blokLabel, dayDeltaToPx, formatDagSpans, formatPeriode, formatWeekRange, gridWidth, hexToTriplet,
+  opdrachtgeverKleur, pxToDayDelta, routeUrl, slotLeft, spanWidth, splitLocatie, splitSegmentsByFlag,
+  statusSamenvatting, voornaam, vrijeCapaciteit,
+} from "@/lib/overview-v2";
+import { Avatar } from "@/components/overzicht/Avatar";
+import { OverzichtHeader, type OverzichtZoom } from "@/components/overzicht/OverzichtHeader";
+import { OverzichtKpis, type OverzichtKpiData } from "@/components/overzicht/OverzichtKpis";
+import { OverzichtDetailPanel, type OverzichtDetail } from "@/components/overzicht/OverzichtDetailPanel";
+import { OverzichtLegend } from "@/components/overzicht/OverzichtLegend";
+import { OpdrachtgeverChips, type OpdrachtgeverChip } from "@/components/overzicht/OpdrachtgeverChips";
+import "./overzicht-v2.css";
 
 // ============== Constants ==============
 const SIDEBAR_W = 260;
 const SIDEBAR_W_COLLAPSED = 48;
 const ROW_H_MONTEUR = 52;
-const ROW_H_PROJECT = 60;
+const ROW_H_PROJECT = 80;
 const ROW_H_ACTIVITEIT = 36;
-const ROW_H_GROUP = 44;
-const GROUP_CONTROLS_H = 30;
+const ROW_H_GROUP = 48;
+const GROUP_CONTROLS_H = 40;
 const HEADER_H = 56;
+const SEC_H = 40;
+const SUB_H = 32;
+const PROJ_H = 44;
+const DETAIL_PANEL_W = 360;
 const DAYS_PER_WEEK = 5;
-const PILL_H_MONTEUR = 26;
-const PILL_H_PROJECT = 22;
+const PILL_H_MONTEUR = 34;
+const PILL_H_PROJECT = 26;
+
+// Alleen weergave: welk blok in het detailpaneel staat. Wijzigt niets in de planning.
+type SelectedBlock =
+  | { kind: "monteur"; monteurId: string; projectIds: string[]; startSlot: number; endSlot: number }
+  | { kind: "project"; projectId: string; startSlot: number; endSlot: number };
 
 // Border tokens — applied to EVERY cell so the raster is always visible
-const BORDER_CELL_RIGHT = "1px solid rgb(var(--fg-rgb) / 0.06)";
-const BORDER_CELL_BOTTOM = "1px solid rgb(var(--fg-rgb) / 0.04)";
-const BORDER_GROUP_RIGHT = "1px solid rgb(var(--fg-rgb) / 0.12)";
-const BG_CURRENT_GROUP = "rgba(16,185,129,0.02)";
-const BG_TODAY = "rgba(16,185,129,0.04)";
+const BORDER_CELL_RIGHT = "1px solid var(--ov-line)";
+const BG_CURRENT_GROUP = "rgb(24 168 74 / 0.03)";
+const BG_TODAY = "rgb(24 168 74 / 0.10)";
 
 // Scale config
 type Scale = "maand" | "kwartaal" | "jaar";
-
-const SCALE_OPTIONS: { value: Scale; label: string }[] = [
-  { value: "maand", label: "Maand" },
-  { value: "kwartaal", label: "Kwartaal" },
-  { value: "jaar", label: "Jaar" },
-];
 
 const CELL_W_BY_SCALE: Record<Scale, number> = {
   maand: 44,
@@ -285,25 +297,17 @@ function isoWeekOf(d: Date): { week: number; year: number } {
 function statusColor(status: Status | null): { bg: string; text: string; label: string } {
   switch (status) {
     case "gepland":
-      return { bg: "var(--status-gepland-bg)", text: "var(--status-gepland-fg)", label: "Gepland" };
+      return { bg: "var(--ov-pill-gepland-bg)", text: "var(--ov-pill-gepland-fg)", label: "Gepland" };
     case "in_uitvoering":
-      return { bg: "var(--status-uitvoering-bg)", text: "var(--status-uitvoering-fg)", label: "In uitvoering" };
+      return { bg: "var(--ov-pill-gepland-bg)", text: "var(--ov-pill-gepland-fg)", label: "In uitvoering" };
     case "on_hold":
-      return { bg: "rgb(var(--fg-rgb) / 0.12)", text: "rgb(var(--fg-rgb) / 0.65)", label: "On hold" };
+      return { bg: "var(--ov-pill-hold-bg)", text: "var(--ov-pill-hold-fg)", label: "On hold" };
     case "afgerond":
-      return { bg: "rgb(var(--fg-rgb) / 0.15)", text: "rgb(var(--fg-rgb) / 0.6)", label: "Afgerond" };
+      return { bg: "var(--ov-pill-done-bg)", text: "var(--ov-pill-done-fg)", label: "Afgerond" };
     case "concept":
     default:
-      return { bg: "rgb(var(--fg-rgb) / 0.15)", text: "rgb(var(--fg-rgb) / 0.7)", label: "Concept" };
+      return { bg: "var(--ov-pill-concept-bg)", text: "var(--ov-pill-concept-fg)", label: "Concept" };
   }
-}
-
-function msBadgeStyle(ms: string | null): React.CSSProperties | null {
-  if (!ms) return null;
-  if (ms === "AVP") return { background: "var(--ms-avp-bg)", color: "var(--ms-avp-fg)" };
-  if (ms === "VP") return { background: "var(--ms-vp-bg)", color: "var(--ms-vp-fg)" };
-  if (ms === "VOP") return { background: "rgb(var(--fg-rgb) / 0.15)", color: "rgb(var(--fg-rgb) / 0.7)" };
-  return { background: "rgb(var(--fg-rgb) / 0.15)", color: "rgb(var(--fg-rgb) / 0.7)" };
 }
 
 function colorHexFor(code: string): string {
@@ -313,13 +317,6 @@ function colorHexFor(code: string): string {
     c9: "#0891b2", c10: "#65a30d", c11: "#be185d", c12: "#78716c",
   };
   return map[code] ?? "#888888";
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 // Number of ISO weeks for a year (52 or 53). Approximation: 52 unless year contains a Thursday on Dec 31 or Jan 1.
@@ -359,6 +356,10 @@ export default function Overzicht() {
   const [jaar, setJaar] = useState<number>(initialIso.year);
   const [scale, setScale] = useState<Scale>("maand");
   const [startWeek, setStartWeek] = useState<number>(initialIso.week);
+  // Alleen weergave: zoom binnen de maand-schaal, detailpaneel en geselecteerd blok.
+  const [zoom, setZoom] = useState<"3wkn" | "11wkn">("11wkn");
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [selected, setSelected] = useState<SelectedBlock | null>(null);
 
   const { snapshot, error: loadError, isFetching, refresh, refreshAfterEdit } = useOverviewData(jaar);
   const projecten = (snapshot?.projecten ?? []) as Project[];
@@ -499,16 +500,18 @@ export default function Overzicht() {
       const parsed = parseInt(navVar, 10);
       if (!Number.isNaN(parsed) && parsed > 0) appSidebar = parsed;
     }
-    const padding = 48;
+    // Paginamarge (2×32) + kaartmarge (2×20) + scrollbalk, plus het detailpaneel als dat open staat.
+    const padding = 64 + 40 + 8 + (panelOpen ? DETAIL_PANEL_W : 0);
     return Math.max(400, viewportW - appSidebar - sidebarPx - padding);
-  }, [viewportW, sidebarCollapsed]);
+  }, [viewportW, sidebarCollapsed, panelOpen]);
 
   // For "maand": each week = 5 days × cellW. Min 4, max 26 weeks.
   const weeksToShow = useMemo(() => {
     if (scale !== "maand") return 5;
-    const weekPx = DAYS_PER_WEEK * CELL_W_BY_SCALE.maand;
+    if (zoom === "3wkn") return 3;
+    const weekPx = DAYS_PER_WEEK * CELL_W_BY_SCALE.maand + WEEK_GAP;
     return Math.max(4, Math.min(26, Math.floor(availableGridWidth / weekPx)));
-  }, [scale, availableGridWidth]);
+  }, [scale, zoom, availableGridWidth]);
 
   // For "kwartaal": each slot = cellW. Min 8, max 26 weeks.
   const kwartaalWeeks = useMemo(() => {
@@ -625,13 +628,15 @@ export default function Overzicht() {
   // (cellW for jaar uses viewport-derived width; declared below)
 
   const cellW = useMemo(() => {
+    if (scale === "maand" && zoom === "3wkn") {
+      // 3 weken vullen de beschikbare breedte (daglabels passen dan in het vakje).
+      return Math.max(40, Math.floor((availableGridWidth - 2 * WEEK_GAP) / (3 * DAYS_PER_WEEK)));
+    }
     if (scale !== "jaar") return CELL_W_BY_SCALE[scale];
-    // Approximate available width = viewport minus sidebar minus app chrome.
-    const available = Math.max(0, viewportW - SIDEBAR_W - 280);
-    const ideal = available / 12;
-    return Math.round(Math.min(110, Math.max(70, ideal)));
-  }, [scale, viewportW]);
-  const totalGridWidth = slots.length * cellW;
+    // Twaalf maanden vullen de beschikbare breedte.
+    return Math.floor(Math.min(110, Math.max(70, availableGridWidth / 12)));
+  }, [scale, viewportW, zoom, availableGridWidth]);
+  const totalGridWidth = gridWidth(slots.length, cellW, scale === "maand" ? WEEK_GAP : 0);
 
   const visibleWeeks = useMemo(() => {
     const weeks = new Map<string, { jaar: number; week_nr: number }>();
@@ -1090,8 +1095,8 @@ export default function Overzicht() {
 
   // Team capaciteit % (planned monteur-days vs total possible monteur-days in visible range)
   // Excludes feestdagen consistently (both in possible and planned).
-  const teamCapPct = useMemo(() => {
-    if (monteurs.length === 0) return 0;
+  const teamCap = useMemo(() => {
+    if (monteurs.length === 0) return { pct: 0, planned: 0, total: 0 };
 
     // Build the list of working days (MA-VR, excl. feestdagen) in the visible period
     const dates: string[] = [];
@@ -1121,7 +1126,7 @@ export default function Overzicht() {
     }
 
     const totalPossible = monteurs.length * dates.length;
-    if (totalPossible === 0) return 0;
+    if (totalPossible === 0) return { pct: 0, planned: 0, total: 0 };
 
     // Unieke monteur+datum combinaties die ingepland zijn (skip feestdagen)
     const planned = new Set<string>();
@@ -1140,7 +1145,7 @@ export default function Overzicht() {
       for (const mid of mids) planned.add(`${mid}-${dk}`);
     }
 
-    return Math.round((planned.size / totalPossible) * 100);
+    return { pct: Math.round((planned.size / totalPossible) * 100), planned: planned.size, total: totalPossible };
   }, [monteurs, visibleWeeks, scale, jaar, cellen, monteurIdsByCel, weekById, feestdagMap, onHoldCelIds]);
 
   // Vrije dagen per monteur in zichtbare periode
@@ -1351,7 +1356,6 @@ export default function Overzicht() {
     e.preventDefault();
     dragMovedRef.current = false;
     const startX = e.clientX;
-    const localCellW = CELL_W_BY_SCALE.maand;
     setDrag({ projectId, dx: 0 });
 
     const onMove = (ev: MouseEvent) => {
@@ -1364,7 +1368,8 @@ export default function Overzicht() {
       window.removeEventListener("mouseup", onUp);
       const dx = ev.clientX - startX;
       setDrag(null);
-      const days = Math.round(dx / localCellW);
+      // Zelfde aantal werkdagen als voorheen; alleen de celbreedte en weekendkolom tellen mee.
+      const days = pxToDayDelta(dx, cellW, WEEK_GAP);
       if (Math.abs(days) >= 1) {
         void shiftProjectPlanning(projectId, days);
       }
@@ -1745,10 +1750,284 @@ export default function Overzicht() {
     setScale(s);
   };
 
+  // ============== Weergave-afleidingen (alleen presentatie, geen datalogica) ==============
+  const weekGap = scale === "maand" ? WEEK_GAP : 0;
+  const sx = (index: number) => slotLeft(index, cellW, weekGap);
+  const sw = (start: number, end: number) => spanWidth(start, end, cellW, weekGap);
+
+  const monteurById = useMemo(() => new Map(monteurs.map((mm) => [mm.id, mm])), [monteurs]);
+  const opdrachtgeverNaamById = useMemo(() => new Map(opdrachtgevers.map((o) => [o.id, o.naam])), [opdrachtgevers]);
+  const kleurVoorProject = useCallback((pid: string | null | undefined) => {
+    const p = pid ? projectById.get(pid) : undefined;
+    return opdrachtgeverKleur(p?.opdrachtgever_id ? opdrachtgeverNaamById.get(p.opdrachtgever_id) : null);
+  }, [projectById, opdrachtgeverNaamById]);
+
+  // slotIndex → dagen (dayKey + datum) in dat vakje
+  const slotDays = useMemo(() => slots.map((sl) => sl.pairs.map((p) => {
+    const monday = getMondayOfWeek(p.wnr, p.jaar);
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + p.dag);
+    return { k: dayKey(p.jaar, p.wnr, p.dag), date };
+  })), [slots]);
+
+  const periodWorkdays = useMemo(() => {
+    const keys = new Set<string>();
+    for (const days of slotDays) for (const d of days) if (!feestdagMap.has(dateKey(d.date))) keys.add(d.k);
+    return keys.size;
+  }, [slotDays, feestdagMap]);
+
+  // project_id → Set<slotIndex> waar minstens één monteur op staat (gevuld vs. gestippeld blok)
+  const projectSlotsWithMonteur = useMemo(() => {
+    const m = new Map<string, Set<number>>();
+    for (const [pid, byDay] of projectDayActivities.entries()) {
+      for (const [k, byAct] of byDay.entries()) {
+        const si = dayKeyToSlot.get(k);
+        if (si === undefined) continue;
+        let has = false;
+        for (const cel of byAct.values()) if ((monteurIdsByCel.get(cel.id) ?? []).length > 0) { has = true; break; }
+        if (!has) continue;
+        let set = m.get(pid);
+        if (!set) { set = new Set(); m.set(pid, set); }
+        set.add(si);
+      }
+    }
+    return m;
+  }, [projectDayActivities, dayKeyToSlot, monteurIdsByCel]);
+
+  const dateOfDayKey = useCallback((k: string) => {
+    const [y, w, d] = k.split("-").map(Number);
+    const monday = getMondayOfWeek(w, y);
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + d);
+    return date;
+  }, []);
+
+  // Dubbel geplande monteurs in de zichtbare periode (zelfde bron als de celmarkering).
+  const dubbelPerMonteur = useMemo(() => {
+    const perMid = new Map<string, { k: string; date: Date }[]>();
+    for (const [k, inner] of dayConflictReasons.entries()) {
+      if (dayKeyToSlot.get(k) === undefined) continue;
+      for (const [mid, reason] of inner.entries()) {
+        if (reason !== "dubbel" || !monteurById.has(mid)) continue;
+        const arr = perMid.get(mid) ?? [];
+        arr.push({ k, date: dateOfDayKey(k) });
+        perMid.set(mid, arr);
+      }
+    }
+    const rows = [...perMid.entries()].map(([mid, days]) => ({
+      mid, days: days.sort((a, b) => a.date.getTime() - b.date.getTime()),
+    }));
+    rows.sort((a, b) => a.days[0].date.getTime() - b.days[0].date.getTime());
+    return rows;
+  }, [dayConflictReasons, dayKeyToSlot, dateOfDayKey, monteurById]);
+
+  const kpiData = useMemo<OverzichtKpiData>(() => {
+    const dubbelTekst = dubbelPerMonteur.slice(0, 2)
+      .map((r) => `${voornaam(monteurById.get(r.mid)?.naam ?? "?")} ${formatDagSpans(r.days.map((d) => d.date))}`)
+      .join(" · ") + (dubbelPerMonteur.length > 2 ? ` · +${dubbelPerMonteur.length - 2}` : "");
+    const vrij = vrijeCapaciteit(monteurs, monteurVrijeDagen);
+    const inBeeld = visibleProjecten.filter((p) => (projectSlotsFilled.get(p.id)?.size ?? 0) > 0);
+    const inBeeldIds = new Set(inBeeld.map((p) => p.id));
+    return {
+      bezetting: { pct: teamCap.pct, gepland: teamCap.planned, totaal: teamCap.total },
+      dubbel: { aantal: dubbelPerMonteur.length, tekst: dubbelTekst },
+      vrij: { totaal: vrij.totaal, tekst: vrij.top.map((r) => `${voornaam(r.naam)} ${r.dagen} d`).join(" · ") },
+      projecten: {
+        aantal: inBeeld.length,
+        metMonteurs: inBeeld.filter((p) => (projectSlotsWithMonteur.get(p.id)?.size ?? 0) > 0).length,
+        perOpdrachtgever: groupedProjecten
+          .map((g) => ({ naam: g.naam, kleur: opdrachtgeverKleur(opdrachtgeverNaamById.get(g.id)), aantal: g.projects.filter((p) => inBeeldIds.has(p.id)).length }))
+          .filter((g) => g.aantal > 0),
+      },
+    };
+  }, [dubbelPerMonteur, monteurById, monteurs, monteurVrijeDagen, visibleProjecten, projectSlotsFilled, projectSlotsWithMonteur, groupedProjecten, opdrachtgeverNaamById, teamCap]);
+
+  const opdrachtgeverChips = useMemo<OpdrachtgeverChip[]>(() => opdrachtgevers
+    .map((o) => {
+      const eigen = projecten.filter((p) => p.opdrachtgever_id === o.id);
+      return { id: o.id, naam: o.naam, kleur: opdrachtgeverKleur(o.naam), aantal: eigen.length, gepland: eigen.filter((p) => p.status === "gepland").length };
+    })
+    .filter((c) => c.aantal > 0)
+    .sort((a, b) => b.aantal - a.aantal || a.naam.localeCompare(b.naam, "nl")), [opdrachtgevers, projecten]);
+
+  const selectBlock = useCallback((sel: SelectedBlock) => {
+    setSelected(sel);
+    setPanelOpen(true);
+  }, []);
+
+  const toonEersteConflict = () => {
+    const first = dubbelPerMonteur[0];
+    if (!first) return;
+    const slot = dayKeyToSlot.get(first.days[0].k);
+    if (slot === undefined) return;
+    selectBlock({
+      kind: "monteur", monteurId: first.mid,
+      projectIds: [...(monteurSlotProjects.get(first.mid)?.get(slot) ?? [])],
+      startSlot: slot, endSlot: slot,
+    });
+  };
+
+  // Detailpaneel: alleen lezen, afgeleid uit bestaande maps.
+  const selectedProjectId = selected ? (selected.kind === "monteur" ? selected.projectIds[0] : selected.projectId) : undefined;
+  const detail = useMemo<OverzichtDetail | null>(() => {
+    if (!selected || !selectedProjectId || slots.length === 0) return null;
+    const p = projectById.get(selectedProjectId);
+    if (!p) return null;
+    const start = Math.max(0, Math.min(selected.startSlot, slots.length - 1));
+    const end = Math.max(start, Math.min(selected.endSlot, slots.length - 1));
+    const range: { k: string; date: Date }[] = [];
+    for (let i = start; i <= end; i++) range.push(...(slotDays[i] ?? []));
+    if (range.length === 0) return null;
+
+    const byDay = projectDayActivities.get(p.id);
+    const perMonteur = new Map<string, { k: string; date: Date }[]>();
+    const plannedDays: { k: string; date: Date }[] = [];
+    for (const d of range) {
+      const byAct = byDay?.get(d.k);
+      if (!byAct) continue;
+      plannedDays.push(d);
+      const seen = new Set<string>();
+      for (const cel of byAct.values()) {
+        for (const mid of monteurIdsByCel.get(cel.id) ?? []) {
+          if (seen.has(mid)) continue;
+          seen.add(mid);
+          const arr = perMonteur.get(mid) ?? [];
+          arr.push(d);
+          perMonteur.set(mid, arr);
+        }
+      }
+    }
+    let blockDays = selected.kind === "monteur"
+      ? range.filter((d) => monteurDayProjects.get(selected.monteurId)?.get(d.k)?.has(p.id))
+      : plannedDays;
+    if (blockDays.length === 0) blockDays = plannedDays.length ? plannedDays : range;
+    const first = blockDays[0].date;
+    const last = blockDays[blockDays.length - 1].date;
+    const wanneer = `${first.getTime() === last.getTime() ? formatDagSpans([first]) : `${formatDagSpans([first])} – ${formatDagSpans([last])}`} · ${blockDays.length} ${blockDays.length === 1 ? "dag" : "dagen"}`;
+
+    const conflictMids = selected.kind === "monteur" ? [selected.monteurId] : [...perMonteur.keys()].filter((mid) => monteurById.has(mid));
+    const regels: string[] = [];
+    let heeftDubbel = false;
+    for (const mid of conflictMids) {
+      const naam = voornaam(monteurById.get(mid)?.naam ?? "?");
+      // Monteurblok: alle dagen in het vakje waarop deze monteur is ingepland (in week-/maandvakjes
+      // kan het conflict op een dag van een ander project in hetzelfde vakje liggen).
+      const eigenDagen = selected.kind === "monteur"
+        ? range.filter((d) => (monteurDayProjects.get(mid)?.get(d.k)?.size ?? 0) > 0)
+        : (perMonteur.get(mid) ?? []);
+      const dubbelMet = new Map<string, Date[]>();
+      const dubbelElders = new Map<string, { ids: string[]; dates: Date[] }>();
+      const verlof: Date[] = [];
+      const vrijeDag: Date[] = [];
+      for (const d of eigenDagen) {
+        const reden = dayConflictReasons.get(d.k)?.get(mid);
+        if (!reden) continue;
+        if (reden === "dubbel") {
+          const dagProjecten = [...(monteurDayProjects.get(mid)?.get(d.k) ?? [])];
+          if (dagProjecten.includes(p.id)) {
+            for (const other of dagProjecten) {
+              if (other === p.id) continue;
+              const arr = dubbelMet.get(other) ?? [];
+              arr.push(d.date);
+              dubbelMet.set(other, arr);
+            }
+          } else {
+            const key = [...dagProjecten].sort().join("|");
+            const entry = dubbelElders.get(key) ?? { ids: dagProjecten, dates: [] };
+            entry.dates.push(d.date);
+            dubbelElders.set(key, entry);
+          }
+        } else if (reden === "verlof") verlof.push(d.date);
+        else vrijeDag.push(d.date);
+      }
+      const projectNaam = (id: string) => {
+        const other = projectById.get(id);
+        return hiddenProjectIds.has(id) ? "een ander project" : (other?.station_naam ?? other?.case_nummer ?? "een ander project");
+      };
+      for (const { ids, dates } of dubbelElders.values()) {
+        heeftDubbel = true;
+        regels.push(`${naam} staat ${formatDagSpans(dates)} dubbel op ${ids.map(projectNaam).join(" en ")}.`);
+      }
+      for (const [otherId, dates] of dubbelMet) {
+        heeftDubbel = true;
+        const other = projectById.get(otherId);
+        const otherNaam = projectNaam(otherId);
+        regels.push(`${naam} staat ${formatDagSpans(dates)} ook op ${otherNaam}.${other?.status === "on_hold" ? " Dat project staat on hold." : ""}`);
+      }
+      if (verlof.length) regels.push(`${naam} is afwezig op ${formatDagSpans(verlof)}.`);
+      if (vrijeDag.length) regels.push(`${formatDagSpans(vrijeDag)} is een vaste vrije dag van ${naam}.`);
+    }
+
+    const vrijeMonteurs = monteurs.filter((m) => {
+      const wd = m.werkdagen && m.werkdagen.length ? m.werkdagen : [1, 2, 3, 4, 5];
+      const perioden = afwezigheid.filter((a) => a.monteur_id === m.id);
+      return blockDays.every((d) => {
+        if ((monteurDayProjects.get(m.id)?.get(d.k)?.size ?? 0) > 0) return false;
+        const dow = (d.date.getDay() + 6) % 7;
+        if (!wd.includes(dow + 1)) return false;
+        const ymd = dateKey(d.date);
+        return !perioden.some((a) => ymd >= a.datum_van && ymd <= a.datum_tot);
+      });
+    });
+
+    const verborgen = hiddenProjectIds.has(p.id);
+    const loc = splitLocatie(p.station_naam);
+    const bestemming = `${loc.locatie} ${loc.plaats}`.trim();
+    const opdrachtgeverNaam = p.opdrachtgever_id ? opdrachtgeverNaamById.get(p.opdrachtgever_id) : null;
+    return {
+      wanneer,
+      titel: verborgen ? "Onleesbaar gemaakt project" : (p.station_naam ?? p.case_nummer ?? "—"),
+      kleur: opdrachtgeverKleur(opdrachtgeverNaam),
+      meta: verborgen
+        ? statusColor(p.status).label
+        : `${opdrachtgeverNaam ?? "Geen opdrachtgever"} · case ${p.case_nummer ?? "—"} · ${statusColor(p.status).label}`,
+      conflictTitel: heeftDubbel ? "Dubbel gepland" : "Conflict",
+      conflicten: regels,
+      vrijRegel: vrijeMonteurs.length
+        ? `Vrij in die periode: ${vrijeMonteurs.map((m) => voornaam(m.naam)).join(", ")}`
+        : "Niemand is die dagen volledig vrij.",
+      monteurs: (() => {
+        // Alleen actieve monteurs zijn geladen; niet-actieve staan samen op één regel.
+        const bekend = [...perMonteur.entries()]
+          .filter(([mid]) => monteurById.has(mid))
+          .map(([mid, days]) => ({ id: mid, naam: monteurById.get(mid)!.naam, dagen: formatDagSpans(days.map((d) => d.date)) }))
+          .sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+        const onbekend = [...perMonteur.entries()].filter(([mid]) => !monteurById.has(mid));
+        if (onbekend.length) {
+          bekend.push({
+            id: "niet-actief",
+            naam: `${onbekend.length} niet-actieve monteur${onbekend.length === 1 ? "" : "s"}`,
+            dagen: formatDagSpans(onbekend.flatMap(([, days]) => days.map((d) => d.date))),
+          });
+        }
+        return bekend;
+      })(),
+      routeUrl: !verborgen && bestemming ? routeUrl(bestemming) : null,
+    };
+  }, [selected, selectedProjectId, slots.length, slotDays, projectById, projectDayActivities, monteurIdsByCel, monteurDayProjects, dayConflictReasons, monteurById, monteurs, afwezigheid, hiddenProjectIds, opdrachtgeverNaamById]);
+
+  const openSelectedProject = () => {
+    if (!selected || !selectedProjectId) return;
+    if (selected.kind === "monteur" && projectById.get(selectedProjectId)?.status === "concept") navigateToProjectConcept(selectedProjectId);
+    else navigateToProject(selectedProjectId);
+  };
+
+  const zoomValue: OverzichtZoom = scale === "maand" ? zoom : scale;
+  const onZoomChange = (z: OverzichtZoom) => {
+    if (z === "3wkn" || z === "11wkn") {
+      setZoom(z);
+      onScaleChange("maand");
+    } else onScaleChange(z);
+  };
+  const periodeTekst = scale === "maand"
+    ? formatPeriode(visibleDateRange.min, visibleDateRange.max, startWeek, addIsoWeeks(jaar, startWeek, weeksToShow - 1).week_nr)
+    : navigatorLabel;
+
   // ============== Render helpers ==============
+  const gapBefore = (index: number) => (weekGap > 0 && index > 0 && index % DAYS_PER_WEEK === 0 ? weekGap : 0);
+
   const renderHeader = () => {
-    // Two header rows: group labels (week / month / year) and slot labels (day/week/month)
-    // Determine grouping
+    // Twee rijen: groep (week / maand / jaar) en vakje (dag / week / maand)
     const groups: { key: string; label: string; startSlot: number; endSlot: number; isCurrent: boolean }[] = [];
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
@@ -1756,39 +2035,29 @@ export default function Overzicht() {
       if (last && last.key === s.groupKey) last.endSlot = i;
       else groups.push({ key: s.groupKey, label: s.groupLabel, startSlot: i, endSlot: i, isCurrent: s.isCurrentGroup });
     }
-
+    const isMaand = scale === "maand";
     return (
-      <div style={{ width: totalGridWidth + cellW }}>
-        {/* Group row */}
+      <div style={{ width: totalGridWidth }}>
         <div className="flex" style={{ height: 28 }}>
-          {groups.map((g) => {
+          {groups.map((g, gi) => {
             const w = (g.endSlot - g.startSlot + 1) * cellW;
+            const a = slotDays[g.startSlot]?.[0]?.date;
+            const lastDays = slotDays[g.endSlot] ?? [];
+            const b = lastDays[lastDays.length - 1]?.date;
             return (
               <div
                 key={g.key}
-                className="flex items-center justify-center gap-1.5"
-                style={{
-                  width: w,
-                  borderRight: BORDER_GROUP_RIGHT,
-                  borderBottom: BORDER_CELL_BOTTOM,
-                  background: g.isCurrent ? "rgba(16,185,129,0.06)" : "transparent",
-                }}
+                className="flex items-center gap-1.5"
+                style={{ width: w, marginLeft: isMaand && gi > 0 ? weekGap : 0, paddingLeft: 4, overflow: "hidden", whiteSpace: "nowrap" }}
               >
-                <span className="text-[11px] font-semibold text-foreground truncate px-1">
-                  {g.label}
+                <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ov-text)" }}>
+                  {isMaand ? g.label.replace("Wk", "Week") : g.label}
                 </span>
+                {isMaand && a && b && w >= 150 && (
+                  <span style={{ fontSize: 13, color: "var(--ov-text3)" }}>{formatWeekRange(a, b)}</span>
+                )}
                 {g.isCurrent && (
-                  <span
-                    style={{
-                      background: "rgba(16,185,129,0.2)",
-                      color: "#10b981",
-                      fontSize: 8,
-                      fontWeight: 700,
-                      padding: "1px 5px",
-                      borderRadius: 999,
-                      letterSpacing: 0.5,
-                    }}
-                  >
+                  <span style={{ background: "rgb(24 168 74 / 0.2)", color: "var(--ov-ok-text)", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 999, letterSpacing: 0.5 }}>
                     NU
                   </span>
                 )}
@@ -1796,20 +2065,11 @@ export default function Overzicht() {
             );
           })}
         </div>
-        {/* Slot label row */}
         <div className="flex" style={{ height: 28 }}>
           {slots.map((s) => {
-            const isCurrent = s.isCurrentGroup;
-            const isLastGroup = s.isLastInGroup;
             const isFeest = s.isFeestdag;
-            const bg = isFeest
-              ? "rgba(167,139,250,0.18)"
-              : s.isToday
-                ? BG_TODAY
-                : isCurrent
-                  ? BG_CURRENT_GROUP
-                  : undefined;
-            const labelColor = isFeest ? "#c4b5fd" : undefined;
+            const color = isFeest ? "#A78BFA" : s.isToday ? "var(--ov-ok-text)" : "var(--ov-text3)";
+            const dayNr = slotDays[s.index]?.[0]?.date.getDate();
             return (
               <div
                 key={s.index}
@@ -1817,33 +2077,29 @@ export default function Overzicht() {
                 className="flex flex-col items-center justify-center"
                 style={{
                   width: cellW,
-                  borderRight: isLastGroup ? BORDER_GROUP_RIGHT : BORDER_CELL_RIGHT,
-                  borderBottom: BORDER_CELL_BOTTOM,
-                  borderTop: isFeest ? "2px solid rgba(167,139,250,0.6)" : undefined,
-                  background: bg,
+                  marginLeft: gapBefore(s.index),
+                  borderTop: isFeest ? "2px solid rgba(167,139,250,0.7)" : undefined,
+                  background: isFeest ? "rgba(167,139,250,0.16)" : s.isToday ? BG_TODAY : undefined,
+                  borderRadius: 6,
+                  color,
+                  fontWeight: s.isToday ? 700 : 400,
+                  lineHeight: 1.1,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
                 }}
               >
-                <span
-                  className="text-[9px] font-bold uppercase tracking-wider"
-                  style={{ color: labelColor ?? "hsl(var(--muted-foreground))" }}
-                >
-                  {s.primaryLabel}
-                </span>
-                {s.secondaryLabel && (
-                  <span
-                    className="text-[9px] tabular-nums"
-                    style={{ color: labelColor ?? "hsl(var(--muted-foreground) / 0.7)" }}
-                  >
-                    {s.secondaryLabel}
-                  </span>
-                )}
-                {s.isToday && (
-                  <div
-                    style={{
-                      width: 4, height: 4, borderRadius: "50%",
-                      background: "#10b981", marginTop: 2,
-                    }}
-                  />
+                {isMaand ? (
+                  cellW >= 56
+                    ? <span style={{ fontSize: 12 }}>{s.primaryLabel.toLowerCase()} {dayNr}</span>
+                    : <>
+                        <span style={{ fontSize: 10 }}>{s.primaryLabel.toLowerCase()}</span>
+                        <span style={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}>{dayNr}</span>
+                      </>
+                ) : (
+                  <>
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>{s.primaryLabel}</span>
+                    {s.secondaryLabel && <span style={{ fontSize: 10, fontVariantNumeric: "tabular-nums" }}>{s.secondaryLabel}</span>}
+                  </>
                 )}
               </div>
             );
@@ -1855,335 +2111,340 @@ export default function Overzicht() {
 
   // ============== Render ==============
   const totalMonteurs = monteurs.length;
+  const LINE = "1px solid var(--ov-line)";
+  const chevron = (open: boolean, size = 16, color = "var(--ov-text2)") => (
+    <ChevronRight
+      aria-hidden
+      style={{ width: size, height: size, flex: "none", color, transform: open ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.2s ease" }}
+    />
+  );
 
-  if (!snapshot) return <div className="font-sans">
-    <h1 className="font-display text-xl md:text-3xl font-bold tracking-tight text-foreground">Overzicht</h1>
-    {loadError ? <div role="alert" className="mt-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
-      <p>Overzicht niet geladen. De planning kon niet volledig worden opgehaald.</p>
-      <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</Button>
+  if (!snapshot) return <div className="overzicht-v2">
+    <h1 className="ov-title">Overzicht</h1>
+    {loadError ? <div role="alert" className="ov-notice" style={{ padding: 14, fontSize: 14, borderColor: "rgb(229 72 77 / 0.5)", background: "rgb(229 72 77 / 0.12)" }}>
+      <p style={{ marginBottom: 10 }}>Overzicht niet geladen. De planning kon niet volledig worden opgehaald.</p>
+      <button type="button" className="ov-btn ov-btn-outline" disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</button>
     </div> : <PageLoader label="Overzicht laden" />}
   </div>;
 
-  return (
-    <div className="font-sans">
-      <style>{`
-        .overzicht-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
-        .overzicht-scroll::-webkit-scrollbar-track { background: transparent; }
-        .overzicht-scroll::-webkit-scrollbar-thumb {
-          background: rgb(var(--fg-rgb) / 0.1);
-          border-radius: 10px;
-        }
-        .overzicht-scroll::-webkit-scrollbar-thumb:hover {
-          background: rgba(16,185,129,0.3);
-        }
-      `}</style>
-      {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
-        <span>{snapshot ? "Overzicht niet vernieuwd — je ziet de laatst volledig geladen planning." : "Overzicht niet geladen. De planning kon niet volledig worden opgehaald."}</span>
-        <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</Button>
-      </div>}
-      {/* Page header */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-xl md:text-3xl font-bold tracking-tight text-foreground">
-          Overzicht
-        </h1>
-        <div className="flex items-center gap-2 md:gap-3">
-          {/* Mobile-only filter button */}
-          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
-            <SheetTrigger asChild>
-              <button
-                type="button"
-                className="md:hidden relative flex items-center gap-1.5 rounded-md border px-2.5 h-8 text-xs font-semibold"
-                style={{
-                  borderColor: activeFilterCount > 0 ? "rgba(16,185,129,0.4)" : "rgb(var(--fg-rgb) / 0.12)",
-                  background: activeFilterCount > 0 ? "rgba(16,185,129,0.12)" : "rgb(var(--fg-rgb) / 0.04)",
-                  color: activeFilterCount > 0 ? "#10b981" : "rgb(var(--fg-rgb) / 0.85)",
-                }}
-                aria-label="Filters openen"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Filter
-                {activeFilterCount > 0 && (
-                  <span
-                    className="ml-0.5 inline-flex items-center justify-center rounded-full text-[10px] font-bold tabular-nums"
-                    style={{
-                      minWidth: 16, height: 16, padding: "0 4px",
-                      background: "#10b981", color: "var(--surface-solid)",
-                    }}
-                  >
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
-            </SheetTrigger>
-            <SheetContent
-              side="bottom"
-              className="border-t"
-              style={{
-                backgroundColor: "rgb(var(--surface-rgb) / 0.98)",
-                borderColor: "rgb(var(--fg-rgb) / 0.1)",
-                color: "rgb(var(--fg-rgb) / 0.9)",
-                maxHeight: "80vh",
-              }}
-            >
-              <SheetHeader>
-                <SheetTitle style={{ color: "rgb(var(--fg-rgb) / 0.95)" }}>
-                  Planning filteren
-                </SheetTitle>
-              </SheetHeader>
-              <div className="mt-4 flex flex-col gap-4">
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
-                  Project
-                  <select
-                    value={filterProjectId}
-                    onChange={(e) => setFilterProjectId(e.target.value)}
-                    className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
-                    style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
-                  >
-                    <option value="">Alle projecten</option>
-                    {[...projecten]
-                      .sort((a, b) =>
-                        (a.case_nummer ?? a.station_naam ?? "").localeCompare(
-                          b.case_nummer ?? b.station_naam ?? "",
-                        ),
-                      )
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {(p.case_nummer ? p.case_nummer + " · " : "") +
-                            (p.station_naam ?? "—")}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
-                  Monteur
-                  <select
-                    value={filterMonteurId}
-                    onChange={(e) => setFilterMonteurId(e.target.value)}
-                    className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
-                    style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
-                  >
-                    <option value="">Alle monteurs</option>
-                    {[...monteurs]
-                      .sort((a, b) => a.naam.localeCompare(b.naam))
-                      .map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.naam} ({m.type === "schakelmonteur" ? "Schakel" : "Montage"})
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
-                  Status
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
-                    style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
-                  >
-                    <option value="">Alle statussen</option>
-                    <option value="concept">Concept</option>
-                    <option value="gepland">Gepland</option>
-                    <option value="in_uitvoering">In uitvoering</option>
-                    <option value="on_hold">On hold</option>
-                    <option value="afgerond">Afgerond</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
-                  Opdrachtgever
-                  <select
-                    value={filterOpdrachtgeverId}
-                    onChange={(e) => setFilterOpdrachtgeverId(e.target.value)}
-                    className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
-                    style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
-                  >
-                    <option value="">Alle opdrachtgevers</option>
-                    {opdrachtgevers.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.naam}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div
-                  className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5"
-                  style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)", background: "rgb(var(--fg-rgb) / 0.04)" }}
-                >
-                  <div className="flex flex-col">
-                    <span className="text-xs font-semibold text-foreground">
-                      Onleesbaar gemaakte projecten
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {hiddenCount === 0
-                        ? "Geen projecten onleesbaar"
-                        : `${hiddenCount} project${hiddenCount === 1 ? "" : "en"} onleesbaar — klik op het oogje in de lijst om te herstellen`}
-                    </span>
-                  </div>
-                  {hiddenCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setHiddenProjectIds(new Set())}
-                      className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold"
-                      style={{
-                        borderColor: "rgba(16,185,129,0.4)",
-                        background: "rgba(16,185,129,0.12)",
-                        color: "#10b981",
-                      }}
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Alles herstellen
-                    </button>
-                  )}
-                </div>
-                <div className="mt-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={clearFilters}
-                    disabled={activeFilterCount === 0}
-                    className="flex-1 h-10 rounded-md border text-sm font-semibold disabled:opacity-40"
-                    style={{
-                      borderColor: "rgb(var(--fg-rgb) / 0.12)",
-                      background: "rgb(var(--fg-rgb) / 0.04)",
-                      color: "rgb(var(--fg-rgb) / 0.85)",
-                    }}
-                  >
-                    Wissen
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFiltersOpen(false)}
-                    className="flex-1 h-10 rounded-md text-sm font-bold"
-                    style={{ background: "#10b981", color: "var(--surface-solid)" }}
-                  >
-                    Toepassen
-                  </button>
-                </div>
-              </div>
-            </SheetContent>
-          </Sheet>
-
-          <GanttPrintMenu
-            projecten={projecten}
-            opdrachtgevers={opdrachtgevers}
-            actiefOpdrachtgeverId={filterOpdrachtgeverId}
-            weken={weken}
-            activiteiten={activiteiten}
-            cellen={cellen}
-            monteurs={monteurs}
-            celMonteurs={celMonteurs}
-            jaar={jaar}
-            feestdagen={feestdagMap}
+  const renderMonteurGroup = (label: string, list: Monteur[], open: boolean, toggle: () => void) => (
+    <>
+      {list.length > 0 && (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          className="ov-rowhover flex w-full items-center gap-2"
+          style={{ height: SUB_H, paddingLeft: sidebarCollapsed ? 14 : 4, paddingRight: 12, borderBottom: LINE }}
+        >
+          {chevron(open, 14, "var(--ov-text3)")}
+          {!sidebarCollapsed && <span className="ov-sectionlabel">{label}</span>}
+          {!sidebarCollapsed && <span className="ml-auto" style={{ fontSize: 12, color: "var(--ov-text3)", fontVariantNumeric: "tabular-nums" }}>{list.length}</span>}
+        </button>
+      )}
+      <div style={{ maxHeight: open ? 4000 : 0, opacity: open ? 1 : 0, overflow: "hidden", transition: "max-height 0.2s ease, opacity 0.15s ease" }}>
+        {list.map((m) => (
+          <MonteurSidebarRow
+            key={m.id}
+            monteur={m}
+            collapsed={sidebarCollapsed}
+            vrijeDagen={monteurVrijeDagen.get(m.id) ?? periodWorkdays}
+            totaalDagen={periodWorkdays}
           />
+        ))}
+      </div>
+    </>
+  );
 
-          <div
-            className="flex items-center gap-2"
+  const renderMonteurGroupCells = (list: Monteur[], open: boolean) => (
+    <>
+      {list.length > 0 && <div style={{ height: SUB_H, width: totalGridWidth, borderBottom: LINE }} />}
+      <div style={{ maxHeight: open ? 4000 : 0, opacity: open ? 1 : 0, overflow: "hidden", transition: "max-height 0.2s ease, opacity 0.15s ease" }}>
+        {list.map((m) => (
+          <MonteurCellsRow
+            key={m.id}
+            monteur={m}
+            segments={monteurSegments(m.id)}
+            verlofSegments={verlofSegmentsByMonteur.get(m.id) ?? []}
+            projectById={projectById}
+            hiddenProjectIds={hiddenProjectIds}
+            slots={slots}
+            cellW={cellW}
+            gap={weekGap}
+            scale={scale}
+            totalGridWidth={totalGridWidth}
+            vrijeDagen={monteurVrijeDagen.get(m.id) ?? periodWorkdays}
+            kleurVoorProject={kleurVoorProject}
+            selectedStart={selected?.kind === "monteur" && selected.monteurId === m.id ? selected.startSlot : -1}
+            onSelect={(seg) => selectBlock({ kind: "monteur", monteurId: m.id, projectIds: seg.projectIds, startSlot: seg.startSlot, endSlot: seg.endSlot })}
+            onProjectClick={navigateToProject}
+            onConceptClick={navigateToProjectConcept}
+          />
+        ))}
+      </div>
+    </>
+  );
+
+  const allExpanded = visibleProjecten.length > 0 && visibleProjecten.every((p) => expandedProjects.has(p.id));
+  const toggleAllProjects = () => {
+    if (allExpanded) setExpandedProjects(new Set());
+    else setExpandedProjects(new Set(visibleProjecten.map((p) => p.id)));
+  };
+  const verlofConflictCount = verlofConflicten.reduce((n, c) => n + c.items.length, 0);
+
+  return (
+    <div className="overzicht-v2">
+      {loadError && <div role="alert" className="ov-notice flex flex-wrap items-center justify-between gap-2" style={{ padding: "10px 14px", fontSize: 14, borderColor: "rgb(229 72 77 / 0.5)", background: "rgb(229 72 77 / 0.12)" }}>
+        <span>Overzicht niet vernieuwd — je ziet de laatst volledig geladen planning.</span>
+        <button type="button" className="ov-btn ov-btn-outline" style={{ height: 36 }} disabled={isFetching} onClick={() => void refresh()}>Opnieuw proberen</button>
+      </div>}
+
+      <OverzichtHeader
+        periode={periodeTekst}
+        zoom={zoomValue}
+        onZoom={onZoomChange}
+        onVorigePeriode={shiftLeft}
+        onWeekTerug={() => shiftWeek(-1)}
+        onVandaag={() => {
+          const iso = getCurrentISOWeek();
+          setJaar(iso.year);
+          setStartWeek(iso.week);
+        }}
+        onWeekVooruit={() => shiftWeek(1)}
+        onVolgendePeriode={shiftRight}
+        onInplannen={() => navigate("/plannen")}
+      >
+        <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+          <SheetTrigger asChild>
+            <button type="button" className="ov-btn ov-btn-outline" aria-label="Filters openen"
+              style={activeFilterCount > 0 ? { borderColor: "var(--ov-primary)" } : undefined}>
+              <SlidersHorizontal className="h-4 w-4" />
+              Filter
+              {activeFilterCount > 0 && (
+                <span className="inline-flex items-center justify-center rounded-full tabular-nums"
+                  style={{ minWidth: 18, height: 18, padding: "0 5px", fontSize: 11, fontWeight: 700, background: "var(--ov-primary)", color: "var(--ov-primary-ink)" }}>
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+          </SheetTrigger>
+          <SheetContent
+            side="right"
+            className="w-[380px] max-w-[92vw] overflow-y-auto border-l"
             style={{
-              background: "rgba(16,185,129,0.15)",
-              border: "1px solid rgba(16,185,129,0.3)",
-              color: "#10b981",
-              fontSize: 11,
-              fontWeight: 700,
-              padding: "5px 10px",
-              borderRadius: 999,
-              whiteSpace: "nowrap",
+              backgroundColor: "rgb(var(--surface-rgb) / 0.98)",
+              borderColor: "rgb(var(--fg-rgb) / 0.1)",
+              color: "rgb(var(--fg-rgb) / 0.9)",
             }}
           >
-            <span
-              style={{
-                width: 8, height: 8, borderRadius: 999,
-                background: "#10b981",
-                boxShadow: "0 0 6px rgba(16,185,129,0.6)",
-              }}
-            />
-            {teamCapPct}% CAP.
-          </div>
-        </div>
-      </div>
+            <SheetHeader>
+              <SheetTitle style={{ color: "rgb(var(--fg-rgb) / 0.95)" }}>
+                Planning filteren
+              </SheetTitle>
+            </SheetHeader>
+            <div className="mt-4 flex flex-col gap-4">
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
+                Project
+                <select
+                  value={filterProjectId}
+                  onChange={(e) => setFilterProjectId(e.target.value)}
+                  className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
+                  style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
+                >
+                  <option value="">Alle projecten</option>
+                  {[...projecten]
+                    .sort((a, b) =>
+                      (a.case_nummer ?? a.station_naam ?? "").localeCompare(
+                        b.case_nummer ?? b.station_naam ?? "",
+                      ),
+                    )
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {(p.case_nummer ? p.case_nummer + " · " : "") +
+                          (p.station_naam ?? "—")}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
+                Monteur
+                <select
+                  value={filterMonteurId}
+                  onChange={(e) => setFilterMonteurId(e.target.value)}
+                  className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
+                  style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
+                >
+                  <option value="">Alle monteurs</option>
+                  {[...monteurs]
+                    .sort((a, b) => a.naam.localeCompare(b.naam))
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.naam} ({m.type === "schakelmonteur" ? "Schakel" : "Montage"})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
+                Status
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
+                  style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
+                >
+                  <option value="">Alle statussen</option>
+                  <option value="concept">Concept</option>
+                  <option value="gepland">Gepland</option>
+                  <option value="in_uitvoering">In uitvoering</option>
+                  <option value="on_hold">On hold</option>
+                  <option value="afgerond">Afgerond</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted-foreground">
+                Opdrachtgever
+                <select
+                  value={filterOpdrachtgeverId}
+                  onChange={(e) => setFilterOpdrachtgeverId(e.target.value)}
+                  className="h-10 rounded-md border bg-fg/[0.04] px-3 text-sm text-foreground"
+                  style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)" }}
+                >
+                  <option value="">Alle opdrachtgevers</option>
+                  {opdrachtgevers.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.naam}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div
+                className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5"
+                style={{ borderColor: "rgb(var(--fg-rgb) / 0.12)", background: "rgb(var(--fg-rgb) / 0.04)" }}
+              >
+                <div className="flex flex-col">
+                  <span className="text-xs font-semibold text-foreground">
+                    Onleesbaar gemaakte projecten
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {hiddenCount === 0
+                      ? "Geen projecten onleesbaar"
+                      : `${hiddenCount} project${hiddenCount === 1 ? "" : "en"} onleesbaar — klik op het oogje in de lijst om te herstellen`}
+                  </span>
+                </div>
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHiddenProjectIds(new Set())}
+                    className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold"
+                    style={{
+                      borderColor: "rgba(16,185,129,0.4)",
+                      background: "rgba(16,185,129,0.12)",
+                      color: "#10b981",
+                    }}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Alles herstellen
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  disabled={activeFilterCount === 0}
+                  className="flex-1 h-10 rounded-md border text-sm font-semibold disabled:opacity-40"
+                  style={{
+                    borderColor: "rgb(var(--fg-rgb) / 0.12)",
+                    background: "rgb(var(--fg-rgb) / 0.04)",
+                    color: "rgb(var(--fg-rgb) / 0.85)",
+                  }}
+                >
+                  Wissen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen(false)}
+                  className="flex-1 h-10 rounded-md text-sm font-bold"
+                  style={{ background: "#10b981", color: "var(--surface-solid)" }}
+                >
+                  Toepassen
+                </button>
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
+
+        <GanttPrintMenu
+          projecten={projecten}
+          opdrachtgevers={opdrachtgevers}
+          actiefOpdrachtgeverId={filterOpdrachtgeverId}
+          weken={weken}
+          activiteiten={activiteiten}
+          cellen={cellen}
+          monteurs={monteurs}
+          celMonteurs={celMonteurs}
+          jaar={jaar}
+          feestdagen={feestdagMap}
+        />
+      </OverzichtHeader>
+
+      <OverzichtKpis data={kpiData} onToonEersteConflict={toonEersteConflict} />
 
       {/* Verlof-conflict waarschuwing */}
       {verlofConflicten.length > 0 && (
-        <div
-          className="mb-3 rounded-lg border"
-          style={{
-            borderColor: "rgba(245,158,11,0.45)",
-            background: "rgba(245,158,11,0.08)",
-          }}
-        >
+        <div className="ov-notice">
           <button
             type="button"
             onClick={() => setVerlofWaarschuwingOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+            aria-expanded={verlofWaarschuwingOpen}
+            className="flex w-full items-center justify-between gap-2 px-4 text-left"
           >
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" style={{ color: "#f59e0b" }} />
-              <span className="text-xs md:text-sm font-semibold text-foreground">
-                {verlofConflicten.reduce((n, c) => n + c.items.length, 0)} planning-conflict
-                {verlofConflicten.reduce((n, c) => n + c.items.length, 0) === 1 ? "" : "en"} met verlof
-                <span className="ml-1 font-normal text-muted-foreground">
+              <AlertTriangle className="h-4 w-4" style={{ color: "var(--ov-warn)" }} />
+              <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ov-text)" }}>
+                {verlofConflictCount} planning-conflict{verlofConflictCount === 1 ? "" : "en"} met verlof
+                <span style={{ marginLeft: 6, fontWeight: 400, color: "var(--ov-text3)" }}>
                   ({verlofConflicten.length} project{verlofConflicten.length === 1 ? "" : "en"})
                 </span>
               </span>
             </div>
             <ChevronDown
-              className="h-4 w-4 text-muted-foreground transition-transform"
-              style={{ transform: verlofWaarschuwingOpen ? "rotate(180deg)" : "rotate(0)" }}
+              className="h-4 w-4 transition-transform"
+              style={{ color: "var(--ov-text3)", transform: verlofWaarschuwingOpen ? "rotate(180deg)" : "rotate(0)" }}
             />
           </button>
           {verlofWaarschuwingOpen && (
-            <div className="px-3 pb-3 pt-1 space-y-2">
+            <div className="px-4 pb-3 pt-1 space-y-2">
               {verlofConflicten.map((c) => (
-                <div
-                  key={c.projectId}
-                  className="rounded-md border bg-background/40 px-2.5 py-2"
-                  style={{ borderColor: "rgba(245,158,11,0.25)" }}
-                >
+                <div key={c.projectId} className="rounded-lg px-3 py-2" style={{ background: "var(--ov-card)", border: "1px solid rgb(245 180 0 / 0.3)" }}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => navigate(`/plannen?project=${c.projectId}`)}
-                      className="text-xs md:text-sm font-semibold text-foreground hover:underline"
+                      className="hover:underline"
+                      style={{ fontSize: 14, fontWeight: 600, color: "var(--ov-text)", minHeight: 32, textAlign: "left" }}
                       title="Open in Plannen"
                     >
                       {c.projectLabel}
                     </button>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span style={{ fontSize: 12, color: "var(--ov-text3)" }}>
                       eerste conflict:{" "}
-                      <span className="font-semibold text-foreground">
-                        {c.eersteDatum.toLocaleDateString("nl-NL", {
-                          weekday: "short",
-                          day: "2-digit",
-                          month: "short",
-                        })}
+                      <span style={{ fontWeight: 600, color: "var(--ov-text)" }}>
+                        {c.eersteDatum.toLocaleDateString("nl-NL", { weekday: "short", day: "2-digit", month: "short" })}
                       </span>
                     </span>
                   </div>
-                  <ul className="mt-1.5 space-y-0.5">
+                  <ul className="mt-1 space-y-0.5">
                     {c.items.map((it, i) => (
-                      <li
-                        key={i}
-                        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] md:text-xs text-foreground/85"
-                      >
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{ background: "#f59e0b" }}
-                        />
-                        <span className="font-medium">{it.monteurNaam}</span>
-                        <span className="text-muted-foreground">op</span>
-                        <span className="font-semibold tabular-nums">
-                          {it.datum.toLocaleDateString("nl-NL", {
-                            weekday: "short",
-                            day: "2-digit",
-                            month: "short",
-                          })}
+                      <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ fontSize: 13, color: "var(--ov-text2)" }}>
+                        <span className="ov-dot" style={{ width: 6, height: 6, background: "var(--ov-warn)" }} />
+                        <span style={{ fontWeight: 600, color: "var(--ov-text)" }}>{it.monteurNaam}</span>
+                        <span>op</span>
+                        <span className="tabular-nums" style={{ fontWeight: 600, color: "var(--ov-text)" }}>
+                          {it.datum.toLocaleDateString("nl-NL", { weekday: "short", day: "2-digit", month: "short" })}
                         </span>
-                        <span className="text-muted-foreground">— activiteit</span>
-                        <span className="font-medium">{it.activiteitNaam}</span>
-                        <span
-                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                          style={{
-                            background: "rgba(245,158,11,0.18)",
-                            color: "#b45309",
-                          }}
-                        >
+                        <span>— activiteit</span>
+                        <span style={{ fontWeight: 600, color: "var(--ov-text)" }}>{it.activiteitNaam}</span>
+                        <span className="ov-pill" style={{ background: "var(--ov-pill-hold-bg)", color: "var(--ov-pill-hold-fg)", textTransform: "uppercase" }}>
                           {it.verlofType}
                           {it.verlofOmschrijving ? ` · ${it.verlofOmschrijving}` : ""}
                         </span>
@@ -2199,52 +2460,44 @@ export default function Overzicht() {
 
       {/* Planning-range waarschuwing: projecten met project_weken buiten veilige periode */}
       {planningRangeWarnings.length > 0 && (
-        <div
-          className="mb-3 rounded-lg border"
-          style={{
-            borderColor: "rgba(245,158,11,0.45)",
-            background: "rgba(245,158,11,0.08)",
-          }}
-        >
+        <div className="ov-notice">
           <button
             type="button"
             onClick={() => setRangeWaarschuwingOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+            aria-expanded={rangeWaarschuwingOpen}
+            className="flex w-full items-center justify-between gap-2 px-4 text-left"
           >
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" style={{ color: "#f59e0b" }} />
-              <span className="text-xs md:text-sm font-semibold text-foreground">
+              <AlertTriangle className="h-4 w-4" style={{ color: "var(--ov-warn)" }} />
+              <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ov-text)" }}>
                 {planningRangeWarnings.length} project
                 {planningRangeWarnings.length === 1 ? "" : "en"} met planning buiten veilig venster
-                <span className="ml-1 font-normal text-muted-foreground">
+                <span style={{ marginLeft: 6, fontWeight: 400, color: "var(--ov-text3)" }}>
                   (te brede project_weken-range)
                 </span>
               </span>
             </div>
             <ChevronDown
-              className="h-4 w-4 text-muted-foreground transition-transform"
-              style={{ transform: rangeWaarschuwingOpen ? "rotate(180deg)" : "rotate(0)" }}
+              className="h-4 w-4 transition-transform"
+              style={{ color: "var(--ov-text3)", transform: rangeWaarschuwingOpen ? "rotate(180deg)" : "rotate(0)" }}
             />
           </button>
           {rangeWaarschuwingOpen && (
-            <div className="px-3 pb-3 pt-1 space-y-2">
+            <div className="px-4 pb-3 pt-1 space-y-2">
               {planningRangeWarnings.map((c) => (
-                <div
-                  key={c.projectId}
-                  className="rounded-md border bg-background/40 px-2.5 py-2"
-                  style={{ borderColor: "rgba(245,158,11,0.25)" }}
-                >
+                <div key={c.projectId} className="rounded-lg px-3 py-2" style={{ background: "var(--ov-card)", border: "1px solid rgb(245 180 0 / 0.3)" }}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => navigate(`/plannen?project=${c.projectId}`)}
-                      className="text-xs md:text-sm font-semibold text-foreground hover:underline"
+                      className="hover:underline"
+                      style={{ fontSize: 14, fontWeight: 600, color: "var(--ov-text)", minHeight: 32, textAlign: "left" }}
                       title="Open in Plannen"
                     >
                       {c.projectLabel}
                     </button>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                      <span className="tabular-nums" style={{ fontSize: 12, color: "var(--ov-text3)" }}>
                         {c.firstDate?.toISOString().slice(0, 10)} →{" "}
                         {c.lastDate?.toISOString().slice(0, 10)} · {c.weekCount} weken · range{" "}
                         {c.rangeWeeks}
@@ -2256,7 +2509,7 @@ export default function Overzicht() {
                       />
                     </div>
                   </div>
-                  <ul className="mt-1 list-disc pl-5 text-[11px] text-amber-800/85 dark:text-amber-200/85">
+                  <ul className="mt-1 list-disc pl-5" style={{ fontSize: 12, color: "var(--ov-warn-text)" }}>
                     {c.reasons.map((r, i) => (
                       <li key={i}>{r}</li>
                     ))}
@@ -2268,111 +2521,18 @@ export default function Overzicht() {
         </div>
       )}
 
-
-      {/* Navigator + scale selector */}
-      <div
-        className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
-        style={{
-          borderColor: "rgb(var(--fg-rgb) / 0.08)",
-          background: "rgb(var(--surface-rgb) / 0.6)",
-        }}
-      >
-        <div className="flex items-center gap-1 md:gap-2">
-          <button
-            type="button"
-            onClick={shiftLeft}
-            className="hidden md:flex h-7 w-7 items-center justify-center rounded hover:bg-fg/[0.06] text-muted-foreground hover:text-foreground"
-            title="Vorige periode"
-          >
-            <ChevronsLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => shiftWeek(-1)}
-            className="flex h-7 w-7 items-center justify-center rounded hover:bg-fg/[0.06] text-muted-foreground hover:text-foreground"
-            title="Eén week terug"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="text-xs md:text-sm font-semibold text-foreground tabular-nums min-w-[110px] md:min-w-[140px] text-center">
-            {navigatorLabel}
-          </span>
-
-          <button
-            type="button"
-            onClick={() => shiftWeek(1)}
-            className="flex h-7 w-7 items-center justify-center rounded hover:bg-fg/[0.06] text-muted-foreground hover:text-foreground"
-            title="Eén week vooruit"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={shiftRight}
-            className="hidden md:flex h-7 w-7 items-center justify-center rounded hover:bg-fg/[0.06] text-muted-foreground hover:text-foreground"
-            title="Volgende periode"
-          >
-            <ChevronsRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const iso = getCurrentISOWeek();
-              setJaar(iso.year);
-              setStartWeek(iso.week);
-            }}
-            className="flex h-7 items-center justify-center rounded px-2 md:px-3 text-xs font-semibold transition-colors"
-            style={{
-              background: "rgba(16,185,129,0.12)",
-              color: "#10b981",
-              border: "1px solid rgba(16,185,129,0.2)",
-              marginLeft: 4,
-            }}
-            title="Ga naar huidige week"
-          >
-            Vandaag
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => setSidebarCollapsed((v) => !v)}
-          className="hidden md:flex h-7 items-center gap-1.5 rounded-md border border-fg/10 bg-fg/[0.03] px-2.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-fg/[0.06] hover:text-foreground"
-          title={sidebarCollapsed ? "Projectkolom uitklappen" : "Projectkolom inklappen voor meer weken"}
-          aria-label={sidebarCollapsed ? "Projectkolom uitklappen" : "Projectkolom inklappen"}
-        >
-          {sidebarCollapsed ? (
-            <>
-              <PanelLeftOpen className="h-3.5 w-3.5" />
-              <span>Projecten tonen</span>
-            </>
-          ) : (
-            <>
-              <PanelLeftClose className="h-3.5 w-3.5" />
-              <span>Meer weken</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Main grid container — sticky header + scrollable body */}
+      <div style={{ display: "flex", gap: 20, alignItems: "flex-start" }}>
+      <section aria-label="Planning" className="ov-card" style={{ flex: "1 1 0", minWidth: 0, padding: "18px 20px 16px", boxSizing: "border-box" }}>
+      {/* Tijdlijn — vaste kop + scrollbaar raster */}
       <div style={{ position: "relative" }}>
-        {/* Floating week scroll buttons */}
+        {/* Zwevende week-scrollknoppen */}
         <button
           type="button"
           onClick={() => shiftWeek(-1)}
           title="Eén week terug"
-          aria-label="Eén week terug"
-          className="group hidden md:flex absolute top-1/2 -translate-y-1/2 z-40 items-center justify-center rounded-full border shadow-lg transition-all hover:scale-110"
-          style={{
-            left: -16,
-            width: 36,
-            height: 36,
-            borderColor: "rgb(var(--fg-rgb) / 0.12)",
-            background: "rgb(var(--surface-rgb) / 0.92)",
-            backdropFilter: "blur(8px)",
-            WebkitBackdropFilter: "blur(8px)",
-            color: "rgb(var(--fg-rgb) / 0.85)",
-          }}
+          aria-label="Eén week terug (tijdlijn)"
+          className="ov-hover absolute top-1/2 -translate-y-1/2 z-40 flex items-center justify-center rounded-full shadow-lg"
+          style={{ left: -18, width: 36, height: 36, border: "1px solid var(--ov-edge)", background: "var(--ov-surface)", color: "var(--ov-text)" }}
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -2380,57 +2540,34 @@ export default function Overzicht() {
           type="button"
           onClick={() => shiftWeek(1)}
           title="Eén week vooruit"
-          aria-label="Eén week vooruit"
-          className="group hidden md:flex absolute top-1/2 -translate-y-1/2 z-40 items-center justify-center rounded-full border shadow-lg transition-all hover:scale-110"
-          style={{
-            right: -16,
-            width: 36,
-            height: 36,
-            borderColor: "rgb(var(--fg-rgb) / 0.12)",
-            background: "rgb(var(--surface-rgb) / 0.92)",
-            backdropFilter: "blur(8px)",
-            WebkitBackdropFilter: "blur(8px)",
-            color: "rgb(var(--fg-rgb) / 0.85)",
-          }}
+          aria-label="Eén week vooruit (tijdlijn)"
+          className="ov-hover absolute top-1/2 -translate-y-1/2 z-40 flex items-center justify-center rounded-full shadow-lg"
+          style={{ right: -18, width: 36, height: 36, border: "1px solid var(--ov-edge)", background: "var(--ov-surface)", color: "var(--ov-text)" }}
         >
           <ChevronRight className="h-5 w-5" />
         </button>
       <div
         id="overzicht-grid-root"
-        className="rounded-lg border"
-        style={{
-          borderColor: "rgb(var(--fg-rgb) / 0.08)",
-          background: "rgb(var(--surface-rgb) / 0.4)",
-          height: "calc(100vh - 200px)",
-          minHeight: 400,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
+        style={{ maxHeight: "calc(100vh - 110px)", minHeight: 320, display: "flex", flexDirection: "column", overflow: "hidden" }}
       >
-        {/* ====== Sticky top header bar ====== */}
-        <div
-          style={{
-            flexShrink: 0,
-            display: "flex",
-            zIndex: 30,
-            borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-            backgroundColor: "rgb(var(--surface-rgb) / 0.95)",
-            backdropFilter: "blur(12px)",
-            WebkitBackdropFilter: "blur(12px)",
-          }}
-        >
-          {/* Sidebar-aligned spacer */}
+        {/* ====== Vaste kop ====== */}
+        <div style={{ flexShrink: 0, display: "flex", zIndex: 30, borderBottom: LINE, background: "var(--ov-card)" }}>
           <div
-            style={{
-              width: sidebarW,
-              flexShrink: 0,
-              height: HEADER_H,
-              borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-              transition: "width 0.2s ease",
-            }}
-          />
-          {/* Horizontally-scrollable header (week/day labels) */}
+            className="flex items-end justify-between gap-2"
+            style={{ width: sidebarW, flexShrink: 0, height: HEADER_H, paddingBottom: 8, paddingRight: sidebarCollapsed ? 0 : 10, transition: "width 0.2s ease" }}
+          >
+            {!sidebarCollapsed && <span style={{ fontSize: 13, color: "var(--ov-text3)" }}>Monteur</span>}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              className="ov-btn ov-btn-sm"
+              style={sidebarCollapsed ? { width: 40, padding: 0 } : undefined}
+              title={sidebarCollapsed ? "Projectkolom uitklappen" : "Projectkolom inklappen voor meer weken"}
+              aria-label={sidebarCollapsed ? "Projectkolom uitklappen" : "Projectkolom inklappen"}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" /><span>Meer weken</span></>}
+            </button>
+          </div>
           <div
             ref={headerScrollRef}
             className="overzicht-scroll no-scrollbar"
@@ -2439,313 +2576,94 @@ export default function Overzicht() {
           >
             {renderHeader()}
           </div>
-          {/* Right "Beschikbaar" header column removed — vrije dagen badge is now shown under monteur naam in the left sidebar. */}
         </div>
 
-        {/* ====== Scrollable body (vertical) ====== */}
-        <div
-          style={{
-            flex: 1,
-            overflowY: "auto",
-            overflowX: "auto",
-            minHeight: 0,
-          }}
-          className="overzicht-scroll"
-        >
+        {/* ====== Scrollbaar raster ====== */}
+        <div style={{ flex: 1, overflowY: "auto", overflowX: "auto", minHeight: 0 }} className="overzicht-scroll">
         <div style={{ display: "flex" }}>
-          {/* ====== Fixed left sidebar ====== */}
-          <div
-            style={{
-              width: sidebarW,
-              flexShrink: 0,
-              transition: "width 0.2s ease",
-            }}
-          >
-            {/* Medewerkers section toggle */}
+          {/* ====== Linkerkolom ====== */}
+          <div style={{ width: sidebarW, flexShrink: 0, transition: "width 0.2s ease" }}>
             <button
               type="button"
               onClick={() => setMedewerkersOpen((o) => !o)}
-              className="flex w-full items-center gap-2 px-3 hover:bg-fg/[0.04]"
-              style={{
-                height: 32,
-                borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                background: "rgb(var(--fg-rgb) / 0.02)",
-              }}
+              aria-expanded={medewerkersOpen}
+              className="ov-rowhover flex w-full items-center gap-2"
+              style={{ height: SEC_H, paddingLeft: sidebarCollapsed ? 14 : 4, paddingRight: 12, borderBottom: LINE }}
             >
-              <ChevronRight
-                className="h-3 w-3 text-muted-foreground"
-                style={{
-                  transform: medewerkersOpen ? "rotate(90deg)" : "rotate(0deg)",
-                  transition: "transform 0.2s ease",
-                }}
-              />
-              <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Medewerkers
-              </span>
-              <span className="ml-auto text-[10px] font-semibold text-muted-foreground tabular-nums">
-                {totalMonteurs}
-              </span>
+              {chevron(medewerkersOpen)}
+              {!sidebarCollapsed && <span className="ov-sectionlabel">Medewerkers</span>}
+              {!sidebarCollapsed && <span className="ov-count">{totalMonteurs}</span>}
             </button>
 
-            <div
-              style={{
-                maxHeight: medewerkersOpen ? 2000 : 0,
-                opacity: medewerkersOpen ? 1 : 0,
-                overflow: "hidden",
-                transition: "max-height 0.2s ease, opacity 0.15s ease",
-              }}
-            >
-              {/* Schakelmonteurs label */}
-              {schakelMonteurs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSchakelOpen((o) => !o)}
-                  className="flex w-full items-center gap-2 hover:bg-fg/[0.04]"
-                  style={{
-                    height: 28,
-                    paddingLeft: 16,
-                    borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                    background: "rgb(var(--fg-rgb) / 0.02)",
-                  }}
-                >
-                  <ChevronRight
-                    className="h-3 w-3 text-muted-foreground"
-                    style={{
-                      transform: schakelOpen ? "rotate(90deg)" : "rotate(0deg)",
-                      transition: "transform 0.2s ease",
-                    }}
-                  />
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                    Schakelmonteurs
-                  </span>
-                  <span className="ml-auto pr-3 text-[10px] font-semibold text-muted-foreground tabular-nums">
-                    {schakelMonteurs.length}
-                  </span>
-                </button>
-              )}
-              <div
-                style={{
-                  maxHeight: schakelOpen ? 2000 : 0,
-                  opacity: schakelOpen ? 1 : 0,
-                  overflow: "hidden",
-                  transition: "max-height 0.2s ease, opacity 0.15s ease",
-                }}
-              >
-                {schakelMonteurs.map((m) => (
-                  <MonteurSidebarRow
-                    key={m.id}
-                    monteur={m}
-                    collapsed={sidebarCollapsed}
-                    vrijeDagen={monteurVrijeDagen.get(m.id) ?? visibleWeeks.size * 5}
-                  />
-                ))}
-              </div>
-
-              {/* Montagemonteurs label */}
-              {montageMonteurs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setMontageOpen((o) => !o)}
-                  className="flex w-full items-center gap-2 hover:bg-fg/[0.04]"
-                  style={{
-                    height: 28,
-                    paddingLeft: 16,
-                    borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                    background: "rgb(var(--fg-rgb) / 0.02)",
-                  }}
-                >
-                  <ChevronRight
-                    className="h-3 w-3 text-muted-foreground"
-                    style={{
-                      transform: montageOpen ? "rotate(90deg)" : "rotate(0deg)",
-                      transition: "transform 0.2s ease",
-                    }}
-                  />
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                    Montagemonteurs
-                  </span>
-                  <span className="ml-auto pr-3 text-[10px] font-semibold text-muted-foreground tabular-nums">
-                    {montageMonteurs.length}
-                  </span>
-                </button>
-              )}
-              <div
-                style={{
-                  maxHeight: montageOpen ? 2000 : 0,
-                  opacity: montageOpen ? 1 : 0,
-                  overflow: "hidden",
-                  transition: "max-height 0.2s ease, opacity 0.15s ease",
-                }}
-              >
-                {montageMonteurs.map((m) => (
-                  <MonteurSidebarRow
-                    key={m.id}
-                    monteur={m}
-                    collapsed={sidebarCollapsed}
-                    vrijeDagen={monteurVrijeDagen.get(m.id) ?? visibleWeeks.size * 5}
-                  />
-                ))}
-              </div>
-
+            <div style={{ maxHeight: medewerkersOpen ? 8000 : 0, opacity: medewerkersOpen ? 1 : 0, overflow: "hidden", transition: "max-height 0.2s ease, opacity 0.15s ease" }}>
+              {renderMonteurGroup("Schakelmonteurs", schakelMonteurs, schakelOpen, () => setSchakelOpen((o) => !o))}
+              {renderMonteurGroup("Montagemonteurs", montageMonteurs, montageOpen, () => setMontageOpen((o) => !o))}
               {monteurs.length === 0 && (
-                <div
-                  style={{
-                    padding: "16px 12px",
-                    borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                  }}
-                  className="text-xs italic text-muted-foreground"
-                >
+                <div style={{ height: 60, padding: "0 12px", display: "flex", alignItems: "center", fontSize: 13, fontStyle: "italic", color: "var(--ov-text3)" }}>
                   Voeg monteurs toe op de Capaciteit pagina
                 </div>
               )}
             </div>
 
-            {/* Visual separator between medewerkers en projecten */}
-            <div
-              style={{
-                height: 8,
-                background: "transparent",
-                borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                borderTop: "2px solid rgb(var(--fg-rgb) / 0.06)",
-                marginTop: 4,
-              }}
-            />
+            {/* Scheiding tussen medewerkers en projecten */}
+            <div style={{ height: 14, borderBottom: "2px solid var(--ov-line)" }} />
 
-            {/* Projecten section header */}
-            {(() => {
-              const allExpanded =
-                visibleProjecten.length > 0 &&
-                visibleProjecten.every((p) => expandedProjects.has(p.id));
-              const toggleAllProjects = () => {
-                if (allExpanded) {
-                  setExpandedProjects(new Set());
-                } else {
-                  setExpandedProjects(new Set(visibleProjecten.map((p) => p.id)));
-                }
-              };
-              return (
-                <div
-                  className="flex w-full items-center gap-2"
-                  style={{
-                    height: 32,
-                    paddingLeft: 12,
-                    paddingTop: 4,
-                    borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                    background: "rgb(var(--fg-rgb) / 0.03)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setProjectenOpen((o) => !o)}
-                    className="flex flex-1 items-center gap-2 hover:bg-fg/[0.05]"
-                    style={{ height: "100%", marginLeft: -12, paddingLeft: 12 }}
-                  >
-                    <ChevronRight
-                      className="h-3 w-3 text-muted-foreground"
-                      style={{
-                        transform: projectenOpen ? "rotate(90deg)" : "rotate(0deg)",
-                        transition: "transform 0.2s ease",
-                      }}
-                    />
-                    {!sidebarCollapsed && (
-                      <>
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                          Projecten
-                        </span>
-                        <span className="ml-auto text-[10px] font-semibold text-muted-foreground tabular-nums">
-                          {visibleProjecten.length}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                  {!sidebarCollapsed && visibleProjecten.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={toggleAllProjects}
-                      className="text-[10px] font-semibold transition-colors hover:text-foreground"
-                      style={{
-                        color: "rgb(var(--fg-rgb) / 0.4)",
-                        padding: "2px 8px",
-                        borderRadius: 4,
-                        border: "1px solid rgb(var(--fg-rgb) / 0.1)",
-                        background: "rgb(var(--fg-rgb) / 0.03)",
-                        marginRight: 12,
-                      }}
-                      title={allExpanded ? "Alles inklappen" : "Alles uitklappen"}
-                    >
-                      {allExpanded ? "Inklappen" : "Uitklappen"}
-                    </button>
-                  )}
-                  {!sidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={resetAllManualSort}
-                      className="flex items-center gap-1 text-[10px] font-semibold transition-colors hover:text-foreground"
-                      style={{
-                        color: "rgb(var(--fg-rgb) / 0.4)",
-                        padding: "2px 6px",
-                        borderRadius: 4,
-                        border: "1px solid rgb(var(--fg-rgb) / 0.1)",
-                        background: "rgb(var(--fg-rgb) / 0.03)",
-                        marginRight: 12,
-                      }}
-                      title="Handmatige volgorde wissen (per bucket)"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-
-            {!sidebarCollapsed && groupedProjecten.length > 0 && (
-              <div
-                className="flex items-center gap-1 px-2"
-                style={{
-                  height: GROUP_CONTROLS_H,
-                  borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                  borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                  background: "rgb(var(--fg-rgb) / 0.015)",
-                }}
+            {/* Projecten-kop */}
+            <div className="flex w-full items-center gap-1" style={{ height: PROJ_H, borderBottom: LINE }}>
+              <button
+                type="button"
+                onClick={() => setProjectenOpen((o) => !o)}
+                aria-expanded={projectenOpen}
+                aria-label="Projecten in- of uitklappen"
+                className="ov-rowhover flex flex-1 items-center gap-2"
+                style={{ height: "100%", paddingLeft: sidebarCollapsed ? 14 : 4, minWidth: 0 }}
               >
+                {chevron(projectenOpen)}
+                {!sidebarCollapsed && <span className="ov-sectionlabel">Projecten</span>}
+                {!sidebarCollapsed && <span className="ov-count" data-testid="projecten-aantal">{visibleProjecten.length}</span>}
+              </button>
+              {!sidebarCollapsed && visibleProjecten.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCollapsedOpdrachtgeverGroups(new Set())}
-                  className="flex-1 rounded px-1.5 py-1 text-[9px] font-semibold text-muted-foreground hover:bg-fg/[0.05] hover:text-foreground"
+                  onClick={toggleAllProjects}
+                  className="ov-btn ov-btn-sm"
+                  title={allExpanded ? "Werkzaamheden van alle projecten inklappen" : "Werkzaamheden van alle projecten uitklappen"}
+                  aria-label={allExpanded ? "Werkzaamheden inklappen" : "Werkzaamheden uitklappen"}
                 >
+                  <ListTree className="h-4 w-4" />
+                </button>
+              )}
+              {!sidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={resetAllManualSort}
+                  className="ov-btn ov-btn-sm"
+                  title="Handmatige volgorde wissen (per bucket)"
+                  aria-label="Volgorde resetten"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {!sidebarCollapsed && groupedProjecten.length > 0 && (
+              <div className="flex items-center gap-1" style={{ height: GROUP_CONTROLS_H, borderBottom: LINE }}>
+                <button type="button" onClick={() => setCollapsedOpdrachtgeverGroups(new Set())} className="ov-btn ov-btn-sm">
                   Alles uitklappen
                 </button>
                 <button
                   type="button"
                   onClick={() => setCollapsedOpdrachtgeverGroups(new Set(groupedProjecten.map((group) => group.id)))}
-                  className="flex-1 rounded px-1.5 py-1 text-[9px] font-semibold text-muted-foreground hover:bg-fg/[0.05] hover:text-foreground"
+                  className="ov-btn ov-btn-sm"
                 >
                   Alles inklappen
                 </button>
               </div>
             )}
 
-            <div
-              style={{
-                maxHeight: projectenOpen ? 99999 : 0,
-                opacity: projectenOpen ? 1 : 0,
-                overflow: "hidden",
-                transition: "max-height 0.25s ease, opacity 0.15s ease",
-              }}
-            >
+            <div style={{ maxHeight: projectenOpen ? 99999 : 0, opacity: projectenOpen ? 1 : 0, overflow: "hidden", transition: "max-height 0.25s ease, opacity 0.15s ease" }}>
               {visibleProjecten.length === 0 && (
-                <div
-                  style={{
-                    padding: "16px 12px",
-                    borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                  }}
-                  className="text-xs italic text-muted-foreground"
-                >
+                <div style={{ height: 60, padding: "0 12px", display: "flex", alignItems: "center", fontSize: 13, fontStyle: "italic", color: "var(--ov-text3)" }}>
                   Maak een project aan op de Projecten pagina
                 </div>
               )}
@@ -2754,6 +2672,7 @@ export default function Overzicht() {
                 if (item.type === "group") {
                   const group = item.group;
                   const collapsed = collapsedOpdrachtgeverGroups.has(group.id);
+                  const kleur = opdrachtgeverKleur(opdrachtgeverNaamById.get(group.id));
                   return (
                     <button
                       key={`group-${group.id}`}
@@ -2764,31 +2683,20 @@ export default function Overzicht() {
                       data-group-side="labels"
                       aria-label={`${group.naam}: ${collapsed ? "uitklappen" : "inklappen"}`}
                       title={`${group.naam} — ${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}
-                      className="flex w-full items-center gap-2 pr-3 text-left hover:bg-fg/[0.05]"
-                      style={{
-                        height: ROW_H_GROUP,
-                        paddingLeft: sidebarCollapsed ? 8 : 10,
-                        borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                        borderBottom: "1px solid hsl(var(--primary) / 0.18)",
-                        borderLeft: "3px solid hsl(var(--primary))",
-                        background: "hsl(var(--primary) / 0.08)",
-                      }}
+                      className="ov-hover flex w-full items-center gap-2 text-left"
+                      style={{ height: ROW_H_GROUP, paddingLeft: sidebarCollapsed ? 6 : 6, paddingRight: 10, borderBottom: LINE, background: "var(--ov-row-group)" }}
                     >
-                      <ChevronRight
-                        className="h-3.5 w-3.5 shrink-0 text-primary"
-                        style={{
-                          transform: collapsed ? "rotate(0deg)" : "rotate(90deg)",
-                          transition: "transform 0.2s ease",
-                        }}
-                      />
+                      {chevron(!collapsed)}
+                      <span className="ov-dot" style={{ width: 10, height: 10, background: kleur }} />
                       {!sidebarCollapsed && (
-                        <span className="min-w-0 flex-1 truncate text-[10px] font-extrabold uppercase tracking-wider text-foreground">
-                          {group.naam}
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate" style={{ fontSize: 14, fontWeight: 700, color: "var(--ov-text)" }}>{group.naam}</span>
+                          <span className="truncate" style={{ fontSize: 12, color: "var(--ov-text3)" }} title={statusSamenvatting(group.projects.map((project) => project.status))}>
+                            {statusSamenvatting(group.projects.map((project) => project.status))}
+                          </span>
                         </span>
                       )}
-                      <span className="ml-auto shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-bold tabular-nums text-primary">
-                        {sidebarCollapsed ? group.projects.length : `${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}
-                      </span>
+                      {!sidebarCollapsed && <span className="ov-count" title={`${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}>{group.projects.length}</span>}
                     </button>
                   );
                 }
@@ -2797,6 +2705,12 @@ export default function Overzicht() {
                 const expanded = expandedProjects.has(p.id);
                 const sc = statusColor(p.status);
                 const acts = activiteitenByProject.get(p.id) ?? [];
+                const isHidden = hiddenProjectIds.has(p.id);
+                const meta = [
+                  p.gsu_datum || p.geu_datum ? `GSU ${formatDateShort(p.gsu_datum)} → GEU ${formatDateShort(p.geu_datum)}` : "",
+                  p.bouwkundig_benodigd === "ja" ? `bouwkundig${p.bouwkundig_dagen ? ` ${p.bouwkundig_dagen}d` : ""}` : "",
+                  p.asbest_benodigd === "ja" ? `asbest${p.asbest_dagen ? ` ${p.asbest_dagen}d` : ""}` : "",
+                ].filter(Boolean).join(" · ");
                 return (
                   <div
                     key={p.id}
@@ -2806,219 +2720,73 @@ export default function Overzicht() {
                     onDrop={(e) => handleProjectDrop(e, p.id)}
                     onDragEnd={handleProjectDragEnd}
                     style={{
-                      outline: dragOverProjectId === p.id ? "2px dashed hsl(var(--primary))" : "none",
+                      outline: dragOverProjectId === p.id ? "2px dashed var(--ov-primary)" : "none",
                       outlineOffset: -2,
                       opacity: dragProjectId === p.id ? 0.5 : 1,
                     }}
                   >
-                    {/* Project header sidebar */}
                     <div
                       onClick={() => navigateToProject(p.id)}
-                      title={`${p.case_nummer ?? "—"}${p.station_naam ? ` — ${p.station_naam}` : ""}`}
-                      className="group relative flex cursor-pointer items-center gap-1.5 pr-2 hover:bg-fg/[0.03]"
+                      title={isHidden ? undefined : `${p.case_nummer ?? "—"}${p.station_naam ? ` — ${p.station_naam}` : ""}`}
+                      className="ov-rowhover group relative flex cursor-pointer items-center gap-1.5"
                       style={{
                         height: ROW_H_PROJECT,
-                        paddingLeft: sidebarCollapsed ? 12 : 14,
-                        paddingRight: sidebarCollapsed ? 8 : 50,
-                        borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                        borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                        borderLeft: (() => {
-                          switch (p.status) {
-                            case "gepland": return "3px solid #feb300";
-                            case "in_uitvoering": return "3px solid #10b981";
-                            case "afgerond": return "3px solid rgb(var(--fg-rgb) / 0.3)";
-                            case "concept":
-                            default: return "3px dashed rgb(var(--fg-rgb) / 0.2)";
-                          }
-                        })(),
+                        paddingLeft: sidebarCollapsed ? 0 : 4,
+                        paddingRight: sidebarCollapsed ? 0 : 34,
+                        borderBottom: LINE,
+                        background: selected?.kind === "project" && selected.projectId === p.id ? "rgb(var(--fg-rgb) / 0.05)" : undefined,
                       }}
                     >
-                      {!sidebarCollapsed && (
-                        <span
-                          draggable
-                          onDragStart={(e) => {
-                            e.stopPropagation();
-                            handleProjectDragStart(e, p.id);
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          title="Sleep om volgorde te wijzigen (alleen binnen dezelfde status/categorie)"
-                          className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground opacity-0 transition-opacity group-hover:opacity-60 hover:opacity-100 active:cursor-grabbing"
-                        >
-                          <GripVertical className="h-3.5 w-3.5" />
-                        </span>
-                      )}
                       {sidebarCollapsed ? (
-                        <>
-                          {/* Status dot */}
-                          <span
-                            className="mx-auto shrink-0 rounded-full"
-                            style={{
-                              width: 10,
-                              height: 10,
-                              background: sc.bg,
-                            }}
-                          />
-                          {/* Optional 4-char case number, very small */}
-                          <span
-                            className="absolute inset-x-0 bottom-0.5 text-center font-display text-[8px] font-bold tabular-nums"
-                            style={{ color: "#10b981" }}
-                          >
-                            {(p.case_nummer ?? "").slice(0, 4)}
-                          </span>
-                        </>
+                        <span className="flex w-full flex-col items-center gap-1">
+                          <span className="ov-dot" style={{ width: 10, height: 10, background: sc.text }} />
+                          <span className="ov-mono" style={{ fontSize: 9, color: "var(--ov-text3)" }}>{(p.case_nummer ?? "").slice(0, 4)}</span>
+                        </span>
                       ) : (
                         <>
+                          <span
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              handleProjectDragStart(e, p.id);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Sleep om volgorde te wijzigen (alleen binnen dezelfde status/categorie)"
+                            className="flex shrink-0 cursor-grab items-center justify-center opacity-0 transition-opacity group-hover:opacity-70 hover:opacity-100 active:cursor-grabbing"
+                            style={{ width: 14, height: 24, color: "var(--ov-text3)" }}
+                          >
+                            <GripVertical className="h-3.5 w-3.5" />
+                          </span>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleExpand(p.id);
                             }}
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-fg/[0.08]"
+                            aria-expanded={expanded}
+                            aria-label={expanded ? "Werkzaamheden inklappen" : "Werkzaamheden uitklappen"}
+                            className="ov-rowhover flex shrink-0 items-center justify-center rounded"
+                            style={{ width: 24, height: 24, marginLeft: -4 }}
                           >
-                            <ChevronRight
-                              className="h-3 w-3 text-muted-foreground"
-                              style={{
-                                transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
-                                transition: "transform 0.2s ease",
-                              }}
-                            />
+                            {chevron(expanded, 14, acts.length ? "var(--ov-text2)" : "var(--ov-edge)")}
                           </button>
-                          <div style={{ overflow: "hidden", flex: 1, minWidth: 0, filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
-                            {/* Top row: case nummer chip + status pill */}
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 6,
-                                marginBottom: 2,
-                              }}
-                            >
+                          <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, filter: isHidden ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
+                            <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                               {p.case_nummer && (
-                                <span
-                                  className="text-primary"
-                                  style={{
-                                    fontSize: 9,
-                                    fontWeight: 700,
-                                    letterSpacing: "0.08em",
-                                    padding: "1px 5px",
-                                    borderRadius: 3,
-                                    background: "hsl(var(--primary) / 0.10)",
-                                    border: "1px solid hsl(var(--primary) / 0.22)",
-                                    fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                                    whiteSpace: "nowrap",
-                                    fontVariantNumeric: "tabular-nums",
-                                    minWidth: 0,
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                  }}
-                                >
-                                  {p.case_nummer}
-                                </span>
+                                <span className="ov-mono truncate" style={{ fontSize: 11, color: "var(--ov-text3)", minWidth: 0 }}>{p.case_nummer.replace(/^CIRCET-/, "")}</span>
                               )}
-                              <span
-                                className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider"
-                                style={{ background: sc.bg, color: sc.text }}
-                              >
-                                {sc.label}
-                              </span>
-                            </div>
-                            {/* Station naam — primary identifier */}
-                            <p
-                              className="text-foreground"
-                              style={{
-                                fontSize: 13,
-                                fontWeight: 600,
-                                fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                maxWidth: sidebarW - 92,
-                                lineHeight: 1.2,
-                              }}
-                              title={p.station_naam ?? ""}
-                            >
+                              <span className="ov-pill" style={{ background: sc.bg, color: sc.text }}>{sc.label}</span>
+                            </span>
+                            <span className="ov-name2" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, marginTop: 2, color: "var(--ov-text)", overflowWrap: "anywhere" }}>
                               {p.station_naam ?? "—"}
-                            </p>
-                            {/* GSU / GEU + optional BK/AS badges */}
-                            {(p.gsu_datum || p.geu_datum || p.bouwkundig_benodigd === "ja" || p.asbest_benodigd === "ja") && (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 6,
-                                  marginTop: 3,
-                                  flexWrap: "nowrap",
-                                  overflow: "hidden",
-                                }}
-                              >
-                                {(p.gsu_datum || p.geu_datum) && (
-                                  <span
-                                    title={`GSU ${p.gsu_datum ?? "?"} → GEU ${p.geu_datum ?? "?"}`}
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 3,
-                                      fontSize: 9.5,
-                                      fontWeight: 600,
-                                      color: "rgb(var(--fg-rgb) / 0.55)",
-                                      fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                                      whiteSpace: "nowrap",
-                                      letterSpacing: "0.02em",
-                                      fontVariantNumeric: "tabular-nums",
-                                    }}
-                                  >
-                                    <span style={{ color: "rgb(var(--fg-rgb) / 0.35)", fontSize: 8, fontWeight: 700, letterSpacing: "0.06em" }}>GSU</span>
-                                    <span>{formatDateShort(p.gsu_datum)}</span>
-                                    <span style={{ color: "rgb(var(--fg-rgb) / 0.25)" }}>→</span>
-                                    <span style={{ color: "rgb(var(--fg-rgb) / 0.35)", fontSize: 8, fontWeight: 700, letterSpacing: "0.06em" }}>GEU</span>
-                                    <span>{formatDateShort(p.geu_datum)}</span>
-                                  </span>
-                                )}
-                                {p.bouwkundig_benodigd === "ja" && (
-                                  <span
-                                    title={`Bouwkundige werkzaamheden${p.bouwkundig_dagen ? ` — ${p.bouwkundig_dagen}d` : ""}`}
-                                    style={{
-                                      fontSize: 9,
-                                      fontWeight: 700,
-                                      letterSpacing: "0.04em",
-                                      padding: "1px 4px",
-                                      borderRadius: 3,
-                                      background: "rgba(254,179,0,0.10)",
-                                      color: "rgba(254,179,0,0.85)",
-                                      border: "1px solid rgba(254,179,0,0.25)",
-                                      whiteSpace: "nowrap",
-                                      fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                                    }}
-                                  >
-                                    BK{p.bouwkundig_dagen ? ` ${p.bouwkundig_dagen}d` : ""}
-                                  </span>
-                                )}
-                                {p.asbest_benodigd === "ja" && (
-                                  <span
-                                    title={`Asbestsanering${p.asbest_dagen ? ` — ${p.asbest_dagen}d` : ""}`}
-                                    style={{
-                                      fontSize: 9,
-                                      fontWeight: 700,
-                                      letterSpacing: "0.04em",
-                                      padding: "1px 4px",
-                                      borderRadius: 3,
-                                      background: "hsl(var(--destructive) / 0.12)",
-                                      color: "hsl(var(--destructive))",
-                                      border: "1px solid hsl(var(--destructive) / 0.35)",
-                                      whiteSpace: "nowrap",
-                                      fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                                    }}
-                                  >
-                                    AS{p.asbest_dagen ? ` ${p.asbest_dagen}d` : ""}
-                                  </span>
-                                )}
-                              </div>
+                            </span>
+                            {meta && (
+                              <span className="truncate" style={{ fontSize: 11, color: "var(--ov-text3)", marginTop: 1 }} title={meta}>{meta}</span>
                             )}
                           </div>
                         </>
                       )}
-                      {/* Eye toggle: tijdelijk verbergen (lokaal opgeslagen) */}
+                      {/* Oogje: tekst onleesbaar maken (lokaal opgeslagen) */}
                       {!sidebarCollapsed && (
                         <button
                           type="button"
@@ -3026,288 +2794,109 @@ export default function Overzicht() {
                             e.stopPropagation();
                             toggleProjectHidden(p.id);
                           }}
-                          title={hiddenProjectIds.has(p.id)
+                          title={isHidden
                             ? "Tekst weer leesbaar maken"
                             : "Tekst onleesbaar maken (alleen voor jou — project blijft op zijn plek)"}
-                          aria-label={hiddenProjectIds.has(p.id) ? "Tekst weer leesbaar maken" : "Tekst onleesbaar maken"}
-                          className="absolute right-6 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded hover:bg-fg/[0.08] transition-opacity"
-                          style={{
-                            opacity: hiddenProjectIds.has(p.id) ? 0.7 : 0,
-                            color: hiddenProjectIds.has(p.id) ? "#10b981" : "rgb(var(--fg-rgb) / 0.55)",
-                          }}
-                          onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.opacity = hiddenProjectIds.has(p.id) ? "0.7" : "0";
-                          }}
+                          aria-label={isHidden ? "Tekst weer leesbaar maken" : "Tekst onleesbaar maken"}
+                          className={`ov-rowhover absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-lg transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${isHidden ? "opacity-80" : "opacity-0"}`}
+                          style={{ width: 32, height: 32, color: isHidden ? "var(--ov-primary)" : "var(--ov-text3)" }}
                         >
-                          {hiddenProjectIds.has(p.id)
-                            ? <EyeOff className="h-3.5 w-3.5" />
-                            : <Eye className="h-3.5 w-3.5" />}
+                          {isHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
-                      )}
-                      {/* Hover arrow indicator (positioned absolutely so it doesn't affect layout) */}
-                      {!sidebarCollapsed && (
-                        <ArrowRight
-                          className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-40"
-                          aria-hidden
-                        />
                       )}
                     </div>
 
-                    {/* Activiteit sidebar rows */}
+                    {/* Werkzaamheden */}
                     {!sidebarCollapsed && expanded &&
-                      acts.map((a, ai) => {
-                        const capDotColor =
-                          a.capaciteit_type === "schakel"
-                            ? "#feb300"
-                            : a.capaciteit_type === "montage"
-                              ? "#378add"
-                              : "rgb(var(--fg-rgb) / 0.2)";
-                        const isLastAct = ai === acts.length - 1;
+                      acts.map((a) => {
+                        const heeftMonteur = [...(activiteitDayCel.get(a.id)?.values() ?? [])].some((cel) => (monteurIdsByCel.get(cel.id) ?? []).length > 0);
                         return (
                           <div
                             key={a.id}
                             onClick={() => navigateToProject(p.id)}
-                            className="flex cursor-pointer items-center gap-2 pr-2 hover:bg-fg/[0.03]"
-                            style={{
-                              paddingLeft: 30,
-                              height: ROW_H_ACTIVITEIT,
-                              borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                              borderBottom: isLastAct
-                                ? "2px solid rgb(var(--fg-rgb) / 0.06)"
-                                : "1px solid rgb(var(--fg-rgb) / 0.03)",
-                              background: "rgb(var(--fg-rgb) / 0.015)",
-                            }}
+                            className="ov-rowhover flex cursor-pointer items-center gap-2"
+                            style={{ paddingLeft: 44, paddingRight: 10, height: ROW_H_ACTIVITEIT, background: "var(--ov-row-act)", filter: isHidden ? "blur(4px)" : undefined }}
                           >
-                            <span
-                              className="shrink-0"
-                              style={{
-                                width: 6, height: 6, borderRadius: "50%",
-                                background: capDotColor,
-                              }}
-                            />
-                            <span className="truncate text-[11px] text-foreground/90" title={a.naam}>
-                              {a.naam}
-                            </span>
+                            <span className="ov-dot" style={{ width: 6, height: 6, background: heeftMonteur ? kleurVoorProject(p.id) : "var(--ov-edge)" }} />
+                            <span className="truncate" style={{ fontSize: 12, color: "var(--ov-text2)" }} title={a.naam}>{a.naam}</span>
                           </div>
                         );
                       })}
-                    {/* Visual separator between expanded projects — sidebar side.
-                        Always rendered when expanded so heights stay aligned with the
-                        grid side, including sidebarCollapsed and acts.length === 0. */}
-                    {expanded && (
-                      <div
-                        aria-hidden
-                        style={{
-                          height: 8,
-                          width: "100%",
-                          boxSizing: "border-box",
-                          background: "rgb(var(--fg-rgb) / 0.02)",
-                          borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-                        }}
-                      />
-                    )}
+                    {/* Scheiding onder een uitgeklapt project — altijd even hoog als rechts. */}
+                    {expanded && <div aria-hidden style={{ height: 8, width: "100%", background: "var(--ov-row-act)", borderBottom: LINE }} />}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* ====== Single horizontally-scrollable right area (synced with header) ====== */}
+          {/* ====== Rechts: horizontaal scrollbaar raster (gelijk met de kop) ====== */}
           <div
             ref={bodyScrollRef}
             className="overzicht-scroll"
-            style={{ flex: 1, overflowX: "auto", paddingRight: cellW }}
+            style={{ flex: 1, overflowX: "auto" }}
             onScroll={(e) => syncScroll("body", e.currentTarget.scrollLeft)}
           >
+            <div style={{ height: SEC_H, width: totalGridWidth, borderBottom: LINE }} />
 
-            {/* Medewerkers toggle row spacer (matches sidebar 32px) */}
-            <div
-              style={{
-                height: 32,
-                width: totalGridWidth,
-                borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                background: "rgb(var(--fg-rgb) / 0.02)",
-              }}
-            />
-
-            <div
-              style={{
-                maxHeight: medewerkersOpen ? 4000 : 0,
-                opacity: medewerkersOpen ? 1 : 0,
-                overflow: "hidden",
-                transition: "max-height 0.2s ease, opacity 0.15s ease",
-              }}
-            >
-              {schakelMonteurs.length > 0 && (
-                <div
-                  style={{
-                    height: 28, width: totalGridWidth,
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                    background: "rgb(var(--fg-rgb) / 0.02)",
-                  }}
-                />
-              )}
-              <div
-                style={{
-                  maxHeight: schakelOpen ? 4000 : 0,
-                  opacity: schakelOpen ? 1 : 0,
-                  overflow: "hidden",
-                  transition: "max-height 0.2s ease, opacity 0.15s ease",
-                }}
-              >
-                {schakelMonteurs.map((m) => (
-                  <MonteurCellsRow
-                    key={m.id}
-                    monteur={m}
-                    segments={monteurSegments(m.id)}
-                    verlofSegments={verlofSegmentsByMonteur.get(m.id) ?? []}
-                    projectById={projectById}
-                    slots={slots}
-                    cellW={cellW}
-                    scale={scale}
-                    totalGridWidth={totalGridWidth}
-                    onProjectClick={navigateToProject}
-                    onConceptClick={navigateToProjectConcept}
-                  />
-                ))}
-              </div>
-              {montageMonteurs.length > 0 && (
-                <div
-                  style={{
-                    height: 28, width: totalGridWidth,
-                    borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
-                    background: "rgb(var(--fg-rgb) / 0.02)",
-                  }}
-                />
-              )}
-              <div
-                style={{
-                  maxHeight: montageOpen ? 4000 : 0,
-                  opacity: montageOpen ? 1 : 0,
-                  overflow: "hidden",
-                  transition: "max-height 0.2s ease, opacity 0.15s ease",
-                }}
-              >
-                {montageMonteurs.map((m) => (
-                  <MonteurCellsRow
-                    key={m.id}
-                    monteur={m}
-                    segments={monteurSegments(m.id)}
-                    verlofSegments={verlofSegmentsByMonteur.get(m.id) ?? []}
-                    projectById={projectById}
-                    slots={slots}
-                    cellW={cellW}
-                    scale={scale}
-                    totalGridWidth={totalGridWidth}
-                    onProjectClick={navigateToProject}
-                    onConceptClick={navigateToProjectConcept}
-                  />
-                ))}
-              </div>
-              {monteurs.length === 0 && (
-                <div style={{ height: 60, width: totalGridWidth }} />
-              )}
+            <div style={{ maxHeight: medewerkersOpen ? 8000 : 0, opacity: medewerkersOpen ? 1 : 0, overflow: "hidden", transition: "max-height 0.2s ease, opacity 0.15s ease" }}>
+              {renderMonteurGroupCells(schakelMonteurs, schakelOpen)}
+              {renderMonteurGroupCells(montageMonteurs, montageOpen)}
+              {monteurs.length === 0 && <div style={{ height: 60, width: totalGridWidth }} />}
             </div>
 
-            {/* Visual separator between medewerkers en projecten (matches sidebar) */}
-            <div
-              style={{
-                height: 8,
-                width: totalGridWidth,
-                background: "transparent",
-                borderTop: "2px solid rgb(var(--fg-rgb) / 0.06)",
-                marginTop: 4,
-              }}
-            />
-
-            {/* Projecten section header spacer */}
-            <div
-              style={{
-                height: 32, width: totalGridWidth,
-                paddingTop: 4,
-                borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                background: "rgb(var(--fg-rgb) / 0.03)",
-              }}
-            />
+            <div style={{ height: 14, width: totalGridWidth, borderBottom: "2px solid var(--ov-line)" }} />
+            <div style={{ height: PROJ_H, width: totalGridWidth, borderBottom: LINE }} />
             {!sidebarCollapsed && groupedProjecten.length > 0 && (
-              <div
-                aria-hidden
-                style={{
-                  height: GROUP_CONTROLS_H,
-                  width: totalGridWidth,
-                  borderBottom: "1px solid rgb(var(--fg-rgb) / 0.06)",
-                  background: "rgb(var(--fg-rgb) / 0.015)",
-                }}
-              />
+              <div aria-hidden style={{ height: GROUP_CONTROLS_H, width: totalGridWidth, borderBottom: LINE }} />
             )}
 
-            <div
-              style={{
-                maxHeight: projectenOpen ? 99999 : 0,
-                opacity: projectenOpen ? 1 : 0,
-                overflow: "hidden",
-                transition: "max-height 0.25s ease, opacity 0.15s ease",
-              }}
-            >
-              {visibleProjecten.length === 0 && (
-                <div style={{ height: 60, width: totalGridWidth }} />
-              )}
+            <div style={{ maxHeight: projectenOpen ? 99999 : 0, opacity: projectenOpen ? 1 : 0, overflow: "hidden", transition: "max-height 0.25s ease, opacity 0.15s ease" }}>
+              {visibleProjecten.length === 0 && <div style={{ height: 60, width: totalGridWidth }} />}
 
               {projectDisplayItems.map((item) => {
                 if (item.type === "group") {
                   const group = item.group;
                   const collapsed = collapsedOpdrachtgeverGroups.has(group.id);
+                  const kleur = opdrachtgeverKleur(opdrachtgeverNaamById.get(group.id));
                   const summarySegments = contiguousSlotSegments(
                     combinedProjectSlots(group.projects.map((project) => project.id), projectSlotsFilled),
                     slots.length,
                   );
                   const plannedCount = group.projects.filter((project) => (projectSlotsFilled.get(project.id)?.size ?? 0) > 0).length;
+                  const load = slots.map((sl) => group.projects.reduce((n, project) => n + (projectSlotsFilled.get(project.id)?.has(sl.index) ? 1 : 0), 0));
                   return (
                     <div
                       key={`group-${group.id}`}
                       onClick={() => toggleOpdrachtgeverGroup(group.id)}
                       data-group-id={group.id}
                       data-group-side="planning"
-                      title={collapsed
-                        ? `${group.naam}: ${plannedCount} van ${group.projects.length} projecten met planning in de zichtbare periode`
-                        : `${group.naam} inklappen`}
-                      className="relative block text-left hover:bg-fg/[0.02]"
-                      style={{
-                        width: totalGridWidth,
-                        height: ROW_H_GROUP,
-                        borderBottom: "1px solid hsl(var(--primary) / 0.18)",
-                        background: "hsl(var(--primary) / 0.04)",
-                      }}
+                      title={`${group.naam}: ${plannedCount} van ${group.projects.length} projecten met planning in de zichtbare periode`}
+                      aria-label={`Aantal projecten per dag voor ${group.naam}`}
+                      className="relative block cursor-pointer text-left"
+                      style={{ width: totalGridWidth, height: ROW_H_GROUP, borderBottom: LINE, background: "var(--ov-row-group)" }}
                     >
-                      <button type="button" className="absolute inset-0" aria-expanded={!collapsed}
-                        aria-label={`${group.naam} in de planning: ${collapsed ? "uitklappen" : "inklappen"}`} />
-                      <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_GROUP} />
-                      {collapsed && summarySegments.map((segment, index) => {
-                        const left = segment.startSlot * cellW + 2;
-                        const width = (segment.endSlot - segment.startSlot + 1) * cellW - 4;
-                        return (
-                          <span
-                            key={index}
-                            data-group-summary={group.id}
-                            className="absolute flex items-center justify-center overflow-hidden whitespace-nowrap px-2 text-[9px] font-bold tabular-nums"
-                            style={{
-                              left,
-                              width,
-                              top: (ROW_H_GROUP - 20) / 2,
-                              height: 20,
-                              borderRadius: 4,
-                              background: "hsl(var(--primary) / 0.78)",
-                              color: "hsl(var(--primary-foreground))",
-                              border: "1px solid hsl(var(--primary))",
-                            }}
-                          >
-                            {width > 56 ? `${plannedCount}/${group.projects.length} gepland` : ""}
-                          </span>
-                        );
-                      })}
+                      {load.map((n, index) => n > 0 && (
+                        <span
+                          key={index}
+                          className="absolute flex flex-col items-center justify-end"
+                          style={{ left: sx(index), width: cellW, bottom: collapsed ? 7 : 3, gap: 2 }}
+                        >
+                          {cellW >= 26 && <span style={{ fontSize: 11, lineHeight: 1, color: "var(--ov-text3)", fontVariantNumeric: "tabular-nums" }}>{n}</span>}
+                          <span style={{ width: "60%", height: Math.min(20, 4 + n * 4), borderRadius: "3px 3px 0 0", background: kleur, opacity: 0.75 }} />
+                        </span>
+                      ))}
+                      {collapsed && summarySegments.map((segment, index) => (
+                        <span
+                          key={`sum-${index}`}
+                          data-group-summary={group.id}
+                          className="absolute"
+                          title={`${plannedCount}/${group.projects.length} gepland`}
+                          style={{ left: sx(segment.startSlot) + 2, width: sw(segment.startSlot, segment.endSlot) - 4, bottom: 2, height: 4, borderRadius: 2, background: kleur }}
+                        />
+                      ))}
                       {collapsed && [...netCareBySlot(netCareDays, new Set(group.projects.map(project => project.id)), slots)].map(([index, days]) => (
-                        <div key={`netcare-${index}`} className="absolute bottom-0" style={{ left: index * cellW + (cellW - 24) / 2 }}>
+                        <div key={`netcare-${index}`} className="absolute top-0" style={{ left: sx(index) + (cellW - 24) / 2 }}>
                           <NetCareMarker days={days} compact />
                         </div>
                       ))}
@@ -3317,13 +2906,18 @@ export default function Overzicht() {
 
                 const p = item.project;
                 const expanded = expandedProjects.has(p.id);
-                const sc = statusColor(p.status);
                 const segs = projectSegments(p.id);
                 const acts = activiteitenByProject.get(p.id) ?? [];
                 const conflictSet = projectSlotConflicts.get(p.id);
+                const monteurSlots = projectSlotsWithMonteur.get(p.id) ?? EMPTY_SLOT_SET;
+                const pieces = splitSegmentsByFlag(segs, monteurSlots);
+                const triplet = hexToTriplet(kleurVoorProject(p.id));
+                const isSelectedProject = selected?.kind === "project" && selected.projectId === p.id;
+                const selectProjectRange = (startSlot: number, endSlot: number) =>
+                  selectBlock({ kind: "project", projectId: p.id, startSlot, endSlot });
                 return (
                   <div key={p.id} data-project-id={p.id} data-project-side="planning" style={{ filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
-                    {/* Project bar row */}
+                    {/* Projectbalk */}
                     <div
                       onClick={(e) => {
                         if (dragMovedRef.current) {
@@ -3332,37 +2926,37 @@ export default function Overzicht() {
                           dragMovedRef.current = false;
                           return;
                         }
-                        navigateToProject(p.id);
+                        if (segs.length) selectProjectRange(segs[0].startSlot, segs[segs.length - 1].endSlot);
+                        else selectProjectRange(0, Math.max(0, slots.length - 1));
                       }}
+                      onDoubleClick={() => navigateToProject(p.id)}
                       onMouseDown={(e) => startProjectDrag(e, p.id)}
-                      className="relative hover:bg-fg/[0.02]"
+                      className="ov-rowhover relative"
                       style={{
                         width: totalGridWidth,
                         height: ROW_H_PROJECT,
-                        borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
+                        borderBottom: LINE,
                         cursor: scale === "maand" ? "grab" : "pointer",
                         userSelect: "none",
                       }}
                       title={
                         scale === "maand"
-                          ? "Klik = open project · Sleep horizontaal = hele planning verschuiven (1 dag)"
-                          : undefined
+                          ? "Klik = details · Dubbelklik = open project · Sleep horizontaal = hele planning verschuiven (1 dag)"
+                          : "Klik = details · Dubbelklik = open project"
                       }
                     >
-                      <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_PROJECT} />
+                      <EmptyCellsRow slots={slots} cellW={cellW} gap={weekGap} rowHeight={ROW_H_PROJECT} />
                       {[...netCareBySlot(netCareDays, new Set([p.id]), slots)].map(([index, days]) => (
-                        <div key={`netcare-${index}`} className="absolute bottom-0" style={{ left: index * cellW + (cellW - 24) / 2 }}>
+                        <div key={`netcare-${index}`} className="absolute bottom-0" style={{ left: sx(index) + (cellW - 24) / 2 }}>
                           <NetCareMarker days={days} />
                         </div>
                       ))}
                       {(() => {
                         const isDragging = drag?.projectId === p.id;
                         const dragDx = isDragging ? drag!.dx : 0;
-                        const snappedDays =
-                          isDragging && scale === "maand"
-                            ? Math.round(dragDx / CELL_W_BY_SCALE.maand)
-                            : 0;
-                        const snappedPx = snappedDays * (scale === "maand" ? CELL_W_BY_SCALE.maand : 0);
+                        const snappedDays = isDragging && scale === "maand" ? pxToDayDelta(dragDx, cellW, weekGap) : 0;
+                        const snappedPx = dayDeltaToPx(snappedDays, cellW, weekGap);
+                        const top = (ROW_H_PROJECT - PILL_H_PROJECT) / 2;
                         return (
                           <>
                             <div
@@ -3374,119 +2968,70 @@ export default function Overzicht() {
                                 pointerEvents: "none",
                               }}
                             >
-                              {segs.map((s, i) => {
-                                const isJaar = scale === "jaar";
-                                const left = s.startSlot * cellW + (isJaar ? 3 : 2);
-                                const width =
-                                  (s.endSlot - s.startSlot + 1) * cellW -
-                                  (isJaar ? 6 : 4);
+                              {pieces.map((s, i) => {
                                 const segHasConflict =
                                   !!conflictSet &&
-                                  [...Array(s.endSlot - s.startSlot + 1)].some((_, off) =>
-                                    conflictSet.has(s.startSlot + off),
-                                  );
-                                const pillTop = isJaar
-                                  ? 11
-                                  : (ROW_H_PROJECT - PILL_H_PROJECT) / 2;
-                                const pillHeight = isJaar
-                                  ? ROW_H_PROJECT - 22
-                                  : PILL_H_PROJECT;
-                                const isConcept = p.status === "concept" && !segHasConflict;
-                                const pillBg = segHasConflict
-                                  ? "#ef4444"
-                                  : isConcept
-                                    ? "transparent"
-                                    : isJaar
-                                      ? "var(--status-gepland-bg)"
-                                      : sc.bg;
+                                  [...Array(s.endSlot - s.startSlot + 1)].some((_, off) => conflictSet.has(s.startSlot + off));
+                                const isSel = isSelectedProject && selected.startSlot === s.startSlot && selected.endSlot === s.endSlot;
                                 return (
                                   <div
                                     key={i}
-                                    className="absolute flex items-center justify-center px-2"
+                                    data-project-block={s.flag ? "monteur" : "leeg"}
+                                    data-conflict={segHasConflict ? "1" : "0"}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (dragMovedRef.current) { dragMovedRef.current = false; return; }
+                                      selectProjectRange(s.startSlot, s.endSlot);
+                                    }}
+                                    className="ov-block"
                                     style={{
-                                      left, width,
-                                      top: pillTop,
-                                      height: pillHeight,
-                                      background: pillBg,
-                                      opacity: segHasConflict ? 0.95 : isConcept ? 1 : isJaar ? 1 : 0.85,
-                                      borderRadius: 4,
-                                      border: isConcept ? "2px dashed rgb(var(--fg-rgb) / 0.15)" : undefined,
-                                      color: segHasConflict
-                                        ? "#ffffff"
-                                        : isConcept
-                                          ? "rgb(var(--fg-rgb) / 0.55)"
-                                          : isJaar
-                                            ? "var(--status-gepland-fg)"
-                                            : sc.text,
-                                      fontSize: isConcept ? 9 : 10,
-                                      fontWeight: 700,
-                                      letterSpacing: isConcept ? "0.1em" : undefined,
-                                      textTransform: isConcept ? "uppercase" : undefined,
-                                      overflow: "hidden", whiteSpace: "nowrap",
-                                      boxShadow: segHasConflict
-                                        ? "0 0 0 1px rgba(239,68,68,0.7), 0 0 8px rgba(239,68,68,0.4)"
-                                        : undefined,
+                                      left: sx(s.startSlot) + 1,
+                                      width: sw(s.startSlot, s.endSlot) - 2,
+                                      top,
+                                      height: PILL_H_PROJECT,
+                                      borderRadius: 8,
+                                      justifyContent: "center",
+                                      pointerEvents: "auto",
+                                      cursor: "inherit",
+                                      opacity: p.status === "on_hold" ? 0.65 : 1,
+                                      background: s.flag ? `rgb(${triplet} / var(--ov-tint-strong))` : "transparent",
+                                      border: segHasConflict
+                                        ? "2px solid var(--ov-conflict)"
+                                        : s.flag
+                                          ? `1px solid rgb(${triplet} / var(--ov-tint-border))`
+                                          : `1px dashed rgb(${triplet} / var(--ov-tint-border))`,
+                                      boxShadow: isSel ? "0 0 0 2px var(--ov-text)" : undefined,
                                     }}
                                     title={
                                       segHasConflict
                                         ? "Conflict: monteur dubbel ingepland, op verlof of vrije dag"
                                         : p.status === "on_hold"
                                           ? "On hold: planning blijft staan maar telt niet mee als capaciteitsreservering"
-                                          : undefined
+                                          : s.flag ? "Met monteur" : "Zonder monteur / extern"
                                     }
                                   >
-                                    {segHasConflict && (
-                                      <span
-                                        className="mr-1 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full"
-                                        style={{ background: "rgba(0,0,0,0.25)", fontSize: 9 }}
-                                      >
-                                        !
-                                      </span>
-                                    )}
-                                    {isConcept
-                                      ? (width > 60 ? "CONCEPT" : "")
-                                      : (width > (isJaar ? 50 : 80) && (p.case_nummer ?? ""))}
+                                    {segHasConflict && <span aria-label="conflict" className="ov-bang" style={{ width: 16, height: 16, fontSize: 11 }}>!</span>}
                                   </div>
                                 );
                               })}
-                              {/* Standalone conflict markers (no status bar covers them) */}
+                              {/* Losse conflictmarkering (geen balk eronder) */}
                               {conflictSet && [...conflictSet]
                                 .filter((sl) => !segs.some((s) => sl >= s.startSlot && sl <= s.endSlot))
                                 .map((sl) => (
                                   <div
                                     key={`cf-${sl}`}
-                                    className="absolute flex items-center justify-center"
-                                    style={{
-                                      left: sl * cellW + 2,
-                                      width: cellW - 4,
-                                      top: (ROW_H_PROJECT - PILL_H_PROJECT) / 2,
-                                      height: PILL_H_PROJECT,
-                                      background: "#ef4444",
-                                      opacity: 0.95,
-                                      borderRadius: 4,
-                                      color: "#ffffff",
-                                      fontSize: 11, fontWeight: 700,
-                                      boxShadow: "0 0 0 1px rgba(239,68,68,0.7), 0 0 8px rgba(239,68,68,0.4)",
-                                    }}
+                                    className="ov-block"
+                                    style={{ left: sx(sl) + 1, width: cellW - 2, top, height: PILL_H_PROJECT, borderRadius: 8, justifyContent: "center", border: "2px solid var(--ov-conflict)" }}
                                     title="Conflict: monteur dubbel ingepland, op verlof of vrije dag"
                                   >
-                                    !
+                                    <span className="ov-bang" style={{ width: 16, height: 16, fontSize: 11 }}>!</span>
                                   </div>
                                 ))}
                             </div>
                             {isDragging && Math.abs(snappedDays) >= 1 && (
                               <div
                                 className="absolute pointer-events-none"
-                                style={{
-                                  top: 4,
-                                  right: 8,
-                                  background: "rgba(0,0,0,0.7)",
-                                  color: "#fff",
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  padding: "2px 8px",
-                                  borderRadius: 4,
-                                }}
+                                style={{ top: 4, right: 8, background: "rgba(0,0,0,0.75)", color: "#fff", fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 6 }}
                               >
                                 {snappedDays > 0 ? `+${snappedDays}` : snappedDays} dag
                               </div>
@@ -3496,7 +3041,7 @@ export default function Overzicht() {
                       })()}
                     </div>
 
-                    {/* Activiteit cell rows — only for THIS project's activiteiten */}
+                    {/* Werkzaamheden — alleen van dit project */}
                     {expanded &&
                       acts.map((a) => {
                         const dayMap = activiteitDayCel.get(a.id);
@@ -3512,172 +3057,103 @@ export default function Overzicht() {
                             activiteit={a}
                             dayCelMap={dayMap}
                             monteurIdsByCel={monteurIdsByCel}
-                            monteurById={new Map(monteurs.map((mm) => [mm.id, mm]))}
-                            dayConflictMonteurs={dayConflictMonteurs}
+                            monteurById={monteurById}
                             dayConflictReasons={dayConflictReasons}
                             slots={slots}
                             cellW={cellW}
+                            gap={weekGap}
                             totalGridWidth={totalGridWidth}
-                            isLast={a === acts[acts.length - 1]}
-                            onClick={() => navigateToProject(p.id)}
-                            opacity={hasData ? 1 : 0.35}
+                            triplet={triplet}
+                            onSelectSlot={(slot) => selectProjectRange(slot, slot)}
+                            onOpen={() => navigateToProject(p.id)}
+                            opacity={hasData ? 1 : 0.45}
                           />
                         );
                       })}
-                    {/* Visual separator between expanded projects — grid side.
-                        Always rendered when expanded so heights match the sidebar. */}
-                    {expanded && (
-                      <div
-                        aria-hidden
-                        style={{
-                          width: totalGridWidth,
-                          height: 8,
-                          boxSizing: "border-box",
-                          background: "rgb(var(--fg-rgb) / 0.02)",
-                        }}
-                      />
-                    )}
+                    {expanded && <div aria-hidden style={{ width: totalGridWidth, height: 8, background: "var(--ov-row-act)", borderBottom: LINE }} />}
                   </div>
                 );
               })}
             </div>
           </div>
-
-          {/* ====== Right "Beschikbaar" column removed — vrije dagen badge now lives under monteur naam in the left sidebar. ====== */}
         </div>
         </div>
       </div>
       </div>
+      <OverzichtLegend opdrachtgevers={groupedProjecten.map((g) => ({ naam: g.naam, kleur: opdrachtgeverKleur(opdrachtgeverNaamById.get(g.id)) }))} />
+      </section>
 
+      {panelOpen && (
+        <OverzichtDetailPanel detail={detail} onOpenProject={openSelectedProject} onSluiten={() => setPanelOpen(false)} />
+      )}
+      </div>
+
+      <OpdrachtgeverChips chips={opdrachtgeverChips} actiefId={filterOpdrachtgeverId} onKies={setFilterOpdrachtgeverId} />
     </div>
   );
 }
 
 // ============== Sub-components ==============
 
-// (BeschikbaarCell removed — vrije dagen badge is now rendered inside MonteurSidebarRow.)
-
+const EMPTY_SLOT_SET: ReadonlySet<number> = new Set<number>();
 
 function MonteurSidebarRow({
   monteur,
   collapsed = false,
   vrijeDagen,
+  totaalDagen,
 }: {
   monteur: Monteur;
   collapsed?: boolean;
-  vrijeDagen?: number;
+  vrijeDagen: number;
+  totaalDagen: number;
 }) {
-  const isSchakel = monteur.type === "schakelmonteur";
   const ms = monteur.aanwijzing_ms;
-  const msStyle = msBadgeStyle(ms);
-
-  // Vrije dagen badge style
-  const vd = vrijeDagen ?? -1;
-  const vdStyle: React.CSSProperties =
-    vd === 0
-      ? {
-          background: "rgba(254,179,0,0.2)",
-          color: "#feb300",
-          border: "1px solid rgba(254,179,0,0.3)",
-        }
-      : vd > 0 && vd <= 3
-        ? {
-            background: "rgba(254,179,0,0.15)",
-            color: "#feb300",
-            border: "1px solid rgba(254,179,0,0.25)",
-          }
-        : {
-            background: "rgba(16,185,129,0.12)",
-            color: "#10b981",
-            border: "1px solid rgba(16,185,129,0.2)",
-          };
-  const vdLabel = vd === 0 ? "Vol" : `${vd}d vrij`;
+  const bezet = Math.max(0, totaalDagen - vrijeDagen);
+  const pct = totaalDagen > 0 ? Math.min(100, Math.round((bezet / totaalDagen) * 100)) : 0;
+  const vdLabel = vrijeDagen <= 0 ? "Vol" : `${vrijeDagen}d vrij`;
+  const tip = `${monteur.naam}${ms ? ` · ${ms}` : ""} · ${bezet} van ${totaalDagen} dagen ingepland · ${vdLabel}`;
 
   return (
     <div
-      className="flex items-center gap-2"
-      title={collapsed ? monteur.naam : undefined}
+      className="flex items-center"
+      data-monteur-row={monteur.id}
+      title={tip}
       style={{
         height: ROW_H_MONTEUR,
-        paddingLeft: collapsed ? 0 : 12,
+        gap: 10,
         paddingRight: collapsed ? 0 : 12,
         justifyContent: collapsed ? "center" : undefined,
-        borderRight: "1px solid rgb(var(--fg-rgb) / 0.08)",
-        borderBottom: "1px solid rgb(var(--fg-rgb) / 0.04)",
+        borderBottom: "1px solid var(--ov-line)",
       }}
     >
-      <div
-        className="flex shrink-0 items-center justify-center"
-        title={collapsed ? undefined : monteur.naam}
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: 8,
-          background: isSchakel ? "rgba(251,191,36,0.1)" : "rgba(59,130,246,0.1)",
-          color: isSchakel ? "#feb300" : "#378add",
-          border: isSchakel
-            ? "1px solid rgba(251,191,36,0.2)"
-            : "1px solid rgba(59,130,246,0.2)",
-          fontSize: 9,
-          fontWeight: 900,
-        }}
-      >
-        {initialen(monteur.naam)}
-      </div>
+      <Avatar naam={monteur.naam} size={34} title={tip} />
       {!collapsed && (
-        <>
-          <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
-            <span
-              className="truncate text-[13px] font-semibold text-foreground"
-              style={{ maxWidth: 160, lineHeight: 1.15 }}
-              title={monteur.naam}
-            >
-              {monteur.naam}
-            </span>
-            {vd >= 0 && (
-              <span
-                style={{
-                  ...vdStyle,
-                  fontSize: 9,
-                  fontWeight: 700,
-                  fontFamily: "Manrope, ui-sans-serif, system-ui, sans-serif",
-                  padding: "1px 7px",
-                  borderRadius: 999,
-                  display: "inline-block",
-                  marginTop: 2,
-                  whiteSpace: "nowrap",
-                  alignSelf: "flex-start",
-                }}
-              >
-                {vdLabel}
-              </span>
-            )}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="truncate" style={{ fontSize: 14, fontWeight: 600, color: "var(--ov-text)", lineHeight: 1.2 }}>
+            {monteur.naam}
           </div>
-          {ms && msStyle && (
-            <span
-              className="ml-auto shrink-0"
-              title={ms}
-              style={{
-                ...msStyle,
-                fontSize: 8, fontWeight: 700,
-                padding: "1px 4px", borderRadius: 3,
-              }}
-            >
-              {ms}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+            {ms && <span className="ov-badge" title={`Aanwijzing MS: ${ms}`}>{ms}</span>}
+            <div style={{ flex: 1, height: 4, borderRadius: 2, background: "var(--ov-track)", overflow: "hidden" }}>
+              <div style={{ height: 4, width: `${pct}%`, background: vrijeDagen <= 0 ? "var(--ov-warn)" : "var(--ov-text3)" }} />
+            </div>
+            <span style={{ fontSize: 12, color: "var(--ov-text3)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+              {bezet}/{totaalDagen} d
             </span>
-          )}
-        </>
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-// Renders a row of empty raster cells (always visible borders)
+// Leeg raster (altijd zichtbare lijnen); het weekend is een smalle kolom tussen de weken.
 function EmptyCellsRow({
-  slots, cellW, rowHeight,
-}: { slots: Slot[]; cellW: number; rowHeight: number }) {
+  slots, cellW, rowHeight, gap = 0,
+}: { slots: Slot[]; cellW: number; rowHeight: number; gap?: number }) {
   return (
-    <div className="flex" style={{ width: slots.length * cellW, height: rowHeight }}>
+    <div className="flex" style={{ height: rowHeight }}>
       {slots.map((s) => (
         <div
           key={s.index}
@@ -3689,13 +3165,17 @@ function EmptyCellsRow({
           style={{
             width: cellW,
             height: rowHeight,
-            borderRight: s.isLastInGroup ? BORDER_GROUP_RIGHT : BORDER_CELL_RIGHT,
-            borderBottom: BORDER_CELL_BOTTOM,
-            background: s.isToday
-              ? BG_TODAY
-              : s.isCurrentGroup
-                ? BG_CURRENT_GROUP
-                : "transparent",
+            flex: "none",
+            marginLeft: gap > 0 && s.index > 0 && s.index % DAYS_PER_WEEK === 0 ? gap : 0,
+            borderLeft: BORDER_CELL_RIGHT,
+            borderRight: gap > 0 && s.isLastInGroup ? BORDER_CELL_RIGHT : undefined,
+            background: s.isFeestdag
+              ? "rgba(167,139,250,0.10)"
+              : s.isToday
+                ? BG_TODAY
+                : s.isCurrentGroup
+                  ? BG_CURRENT_GROUP
+                  : "transparent",
           }}
         />
       ))}
@@ -3703,124 +3183,128 @@ function EmptyCellsRow({
   );
 }
 
+type MonteurSegment = { startSlot: number; endSlot: number; projectId: string | null; projectIds: string[]; dubbel: boolean };
+
 function MonteurCellsRow({
   monteur,
   segments,
   verlofSegments,
   projectById,
+  hiddenProjectIds,
   slots,
   cellW,
+  gap,
   scale,
   totalGridWidth,
+  vrijeDagen,
+  kleurVoorProject,
+  selectedStart,
+  onSelect,
   onProjectClick,
   onConceptClick,
 }: {
   monteur: Monteur;
-  segments: { startSlot: number; endSlot: number; projectId: string | null; projectIds: string[]; dubbel: boolean }[];
+  segments: MonteurSegment[];
   verlofSegments: { startSlot: number; endSlot: number; items: { type: string; omschrijving: string | null }[] }[];
   projectById: Map<string, Project>;
+  hiddenProjectIds: Set<string>;
   slots: Slot[];
   cellW: number;
+  gap: number;
   scale: Scale;
   totalGridWidth: number;
+  vrijeDagen: number;
+  kleurVoorProject: (projectId: string | null | undefined) => string;
+  selectedStart: number;
+  onSelect: (segment: MonteurSegment) => void;
   onProjectClick: (id: string) => void;
   onConceptClick: (id: string) => void;
 }) {
   const topPad = (ROW_H_MONTEUR - PILL_H_MONTEUR) / 2;
-  const isJaar = scale === "jaar";
+  const isMaand = scale === "maand";
+  const left = (i: number) => slotLeft(i, cellW, gap);
+  const width = (a: number, b: number) => spanWidth(a, b, cellW, gap);
+  const open = (s: MonteurSegment) => {
+    const pid = s.projectId ?? s.projectIds[0];
+    if (!pid) return;
+    if (projectById.get(pid)?.status === "concept") onConceptClick(pid);
+    else onProjectClick(pid);
+  };
   return (
     <div
       className="relative"
-      style={{
-        height: ROW_H_MONTEUR,
-        width: totalGridWidth,
-      }}
+      data-monteur-cells={monteur.id}
+      style={{ height: ROW_H_MONTEUR, width: totalGridWidth, borderBottom: "1px solid var(--ov-line)" }}
     >
-      {/* Background raster */}
-      <EmptyCellsRow slots={slots} cellW={cellW} rowHeight={ROW_H_MONTEUR} />
+      <EmptyCellsRow slots={slots} cellW={cellW} gap={gap} rowHeight={ROW_H_MONTEUR} />
 
-      {/* Verlof / afwezigheid — diagonale arcering achter de planning */}
+      {segments.length === 0 && verlofSegments.length === 0 && (
+        <div className="absolute" style={{ left: 12, top: 0, height: ROW_H_MONTEUR, display: "flex", alignItems: "center", fontSize: 13, color: "var(--ov-text3)", pointerEvents: "none", whiteSpace: "nowrap" }}>
+          Vrij hele periode · {vrijeDagen} {vrijeDagen === 1 ? "dag" : "dagen"} beschikbaar
+        </div>
+      )}
+
+      {/* Afwezigheid — gearceerde band achter de planning, met label onderaan */}
       {verlofSegments.map((v, i) => {
-        const left = v.startSlot * cellW + 1;
-        const width = (v.endSlot - v.startSlot + 1) * cellW - 2;
         const typeLabel = Array.from(new Set(v.items.map((it) => it.type))).join(" / ");
         const detail = v.items
           .map((it) => (it.omschrijving ? `${it.type} — ${it.omschrijving}` : it.type))
           .join("\n");
+        const w = width(v.startSlot, v.endSlot) - 2;
         return (
           <div
-            key={`verlof-bg-${i}`}
-            className="absolute pointer-events-none"
+            key={`verlof-${i}`}
+            className="absolute"
+            data-afwezig="1"
             style={{
-              left,
-              width,
-              top: 2,
-              bottom: 2,
-              background:
-                "repeating-linear-gradient(135deg, rgba(245,158,11,0.18) 0 6px, rgba(245,158,11,0.05) 6px 12px)",
-              border: "1px solid rgba(245,158,11,0.45)",
-              borderRadius: 4,
-            }}
-            title={`${monteur.naam} — ${typeLabel}\n${detail}`}
-          />
-        );
-      })}
-
-      {/* Verlof — labelbalkje onderaan met tekst */}
-      {verlofSegments.map((v, i) => {
-        const left = v.startSlot * cellW + 1;
-        const width = (v.endSlot - v.startSlot + 1) * cellW - 2;
-        const typeLabel = Array.from(new Set(v.items.map((it) => it.type))).join(" / ");
-        const detail = v.items
-          .map((it) => (it.omschrijving ? `${it.type} — ${it.omschrijving}` : it.type))
-          .join("\n");
-        return (
-          <div
-            key={`verlof-lbl-${i}`}
-            className="absolute flex items-center justify-center"
-            style={{
-              left,
-              width,
-              bottom: 2,
-              height: 12,
-              background: "rgba(245,158,11,0.85)",
-              color: "#1a1a1a",
-              fontSize: 9,
-              fontWeight: 700,
-              letterSpacing: "0.04em",
-              textTransform: "uppercase",
-              borderRadius: 3,
+              left: left(v.startSlot) + 1,
+              width: w,
+              top: 3,
+              bottom: 3,
+              background: "repeating-linear-gradient(135deg, rgb(245 180 0 / 0.22) 0 6px, rgb(245 180 0 / 0.06) 6px 12px)",
+              border: "1px solid rgb(245 180 0 / 0.5)",
+              borderRadius: 8,
+              display: "flex",
+              alignItems: "flex-end",
+              justifyContent: "center",
               overflow: "hidden",
-              whiteSpace: "nowrap",
-              padding: "0 4px",
-              zIndex: 2,
             }}
             title={`${monteur.naam} — ${typeLabel}\n${detail}`}
           >
-            {width > 28 ? typeLabel : "•"}
+            <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--ov-warn-text)", whiteSpace: "nowrap", lineHeight: "12px" }}>
+              {w > 28 ? typeLabel : "•"}
+            </span>
           </div>
         );
       })}
 
       {segments.map((s, i) => {
-        const left = s.startSlot * cellW;
-        const width = (s.endSlot - s.startSlot + 1) * cellW;
+        const selected = selectedStart === s.startSlot;
+        const w = width(s.startSlot, s.endSlot) - 2;
+        const base: React.CSSProperties = {
+          left: left(s.startSlot) + 1,
+          width: w,
+          top: topPad,
+          height: PILL_H_MONTEUR,
+          boxShadow: selected ? "0 0 0 2px var(--ov-text)" : undefined,
+          zIndex: 3,
+        };
         if (s.dubbel) {
+          const triplet = hexToTriplet(kleurVoorProject(s.projectIds[0]));
           return (
             <HoverCard key={i} openDelay={120}>
               <HoverCardTrigger asChild>
-                <div
-                  className="absolute flex cursor-pointer items-center justify-center"
-                  style={{
-                    left: left + 2, width: width - 4,
-                    top: topPad, height: PILL_H_MONTEUR,
-                    background: "#ef4444",
-                    borderRadius: 4,
-                    color: "white", fontWeight: 700, fontSize: 12,
-                  }}
+                <button
+                  type="button"
+                  data-monteur-block="dubbel"
+                  aria-label={`${monteur.naam}: dubbel gepland`}
+                  onClick={() => onSelect(s)}
+                  onDoubleClick={() => open(s)}
+                  className="ov-block"
+                  style={{ ...base, justifyContent: "center", padding: 0, background: `rgb(${triplet} / var(--ov-tint))`, border: "2px solid var(--ov-conflict)" }}
                 >
-                  !
-                </div>
+                  <span aria-hidden className="ov-bang" style={{ width: 16, height: 16, fontSize: 11 }}>!</span>
+                </button>
               </HoverCardTrigger>
               <HoverCardContent className="w-auto" side="top">
                 <div className="space-y-1">
@@ -3830,7 +3314,7 @@ function MonteurCellsRow({
                   {s.projectIds.map((pid) => {
                     const p = projectById.get(pid);
                     return (
-                      <div key={pid} className="text-xs">
+                      <div key={pid} className="text-xs" style={{ filter: hiddenProjectIds.has(pid) ? "blur(4px)" : undefined }}>
                         <span style={{ color: "#10b981", fontWeight: 700 }}>
                           {p?.case_nummer ?? pid.slice(0, 6)}
                         </span>{" "}
@@ -3846,85 +3330,43 @@ function MonteurCellsRow({
           );
         }
         const p = s.projectId ? projectById.get(s.projectId) : null;
-
-        // ===== Jaar scale: pill spans the full month column(s) =====
-        // Each segment is already a maximal consecutive span (gaps split
-        // segments), so the segment's first column always has a "previous
-        // month not planned" left-edge and its last column a "next month
-        // not planned" right-edge → fully rounded.
         const isConcept = !!p && p.status === "concept";
-        if (isJaar) {
-          const projCount = s.projectIds.length;
-          const label =
-            projCount > 1 ? `${projCount} proj.` : (p?.case_nummer ?? "");
-          return (
-            <div
-              key={i}
-              onClick={() =>
-                s.projectId &&
-                (isConcept
-                  ? onConceptClick(s.projectId)
-                  : onProjectClick(s.projectId))
-              }
-              className="absolute flex cursor-pointer items-center justify-center"
-              title={
-                projCount > 1
-                  ? s.projectIds
-                      .map((pid) => projectById.get(pid)?.case_nummer ?? pid.slice(0, 6))
-                      .join(", ")
-                  : p?.case_nummer
-                    ? `${p.case_nummer} — ${p.station_naam ?? ""}${isConcept ? " · concept-reservering · klik voor concept-status" : " · klik voor planning"}`
-                    : ""
-              }
-              style={{
-                left: left + 3,
-                width: width - 6,
-                top: 8,
-                bottom: 8,
-                height: ROW_H_MONTEUR - 16,
-                background: isConcept ? "rgba(16,185,129,0.08)" : "rgba(16,185,129,0.85)",
-                color: isConcept ? "#10b981" : "var(--surface-solid)",
-                fontSize: 9,
-                fontWeight: 700,
-                borderRadius: 4,
-                border: isConcept ? "1.5px dashed rgba(16,185,129,0.7)" : undefined,
-                textShadow: isConcept ? "0 0 6px rgba(16,185,129,0.35)" : undefined,
-                overflow: "hidden",
-                whiteSpace: "nowrap",
-                padding: "0 4px",
-              }}
-            >
-              {label}
-            </div>
-          );
-        }
-
+        const hidden = !!s.projectId && hiddenProjectIds.has(s.projectId);
+        const kleur = kleurVoorProject(s.projectId);
+        const triplet = hexToTriplet(kleur);
+        const projCount = s.projectIds.length;
+        const dagen = isMaand ? s.endSlot - s.startSlot + 1 : w >= 130 ? 3 : w >= 70 ? 2 : 1;
+        const label = !isMaand && projCount > 1 ? (w >= 56 ? `${projCount} proj.` : "") : blokLabel(p?.station_naam, dagen);
+        const tip = hidden
+          ? "Onleesbaar gemaakt project"
+          : projCount > 1
+            ? s.projectIds.map((pid) => projectById.get(pid)?.case_nummer ?? pid.slice(0, 6)).join(", ")
+            : p?.case_nummer || p?.station_naam
+              ? `${p?.case_nummer ?? ""} — ${p?.station_naam ?? ""}${isConcept ? " · concept-reservering" : ""} · klik voor details, dubbelklik om te openen`
+              : "";
         return (
-          <div
+          <button
             key={i}
-            onClick={() =>
-              s.projectId &&
-              (isConcept
-                ? onConceptClick(s.projectId)
-                : onProjectClick(s.projectId))
-            }
-            className="absolute flex cursor-pointer items-center justify-center"
-            title={p?.case_nummer ? `${p.case_nummer} — ${p.station_naam ?? ""}${isConcept ? " · concept-reservering · klik voor concept-status" : " · klik voor planning"}` : ""}
+            type="button"
+            data-monteur-block="project"
+            aria-label={hidden ? `${monteur.naam}: onleesbaar gemaakt project` : `${monteur.naam}: ${p?.station_naam ?? p?.case_nummer ?? "project"}`}
+            onClick={() => onSelect(s)}
+            onDoubleClick={() => open(s)}
+            className="ov-block"
+            title={tip}
             style={{
-              left: left + 2, width: width - 4,
-              top: topPad, height: PILL_H_MONTEUR,
-              background: isConcept ? "rgba(16,185,129,0.08)" : "rgba(16,185,129,0.85)",
-              color: isConcept ? "#10b981" : "var(--surface-solid)",
-              fontSize: 9, fontWeight: 700,
-              borderRadius: 4,
-              border: isConcept ? "1.5px dashed rgba(16,185,129,0.7)" : undefined,
-              textShadow: isConcept ? "0 0 6px rgba(16,185,129,0.35)" : undefined,
-              overflow: "hidden", whiteSpace: "nowrap",
-              padding: "0 4px",
+              ...base,
+              background: `rgb(${triplet} / var(--ov-tint))`,
+              border: `1px ${isConcept ? "dashed" : "solid"} rgb(${triplet} / var(--ov-tint-border))`,
+              justifyContent: label ? "flex-start" : "center",
+              padding: label ? "0 6px" : 0,
             }}
           >
-            {p?.case_nummer ?? ""}
-          </div>
+            <span aria-hidden className="ov-dot" style={{ width: 8, height: 8, background: kleur }} />
+            {label && (
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", filter: hidden ? "blur(4px)" : undefined }}>{label}</span>
+            )}
+          </button>
         );
       })}
     </div>
@@ -3936,46 +3378,42 @@ function ActiviteitCellsRow({
   dayCelMap,
   monteurIdsByCel,
   monteurById,
-  dayConflictMonteurs,
   dayConflictReasons,
   slots,
   cellW,
+  gap,
   totalGridWidth,
-  isLast: isLastRow,
-  onClick,
+  triplet,
+  onSelectSlot,
+  onOpen,
   opacity = 1,
 }: {
   activiteit: Activiteit;
   dayCelMap: Map<string, Cel> | undefined;
   monteurIdsByCel: Map<string, string[]>;
   monteurById: Map<string, Monteur>;
-  dayConflictMonteurs: Map<string, Set<string>>;
   dayConflictReasons: Map<string, Map<string, "dubbel" | "verlof" | "vrije_dag">>;
   slots: Slot[];
   cellW: number;
+  gap: number;
   totalGridWidth: number;
-  isLast: boolean;
-  onClick: () => void;
+  triplet: string;
+  onSelectSlot: (slot: number) => void;
+  onOpen: () => void;
   opacity?: number;
 }) {
+  const avatar = cellW >= 40 ? 19 : 16;
   return (
     <div
-      onClick={onClick}
-      className="flex cursor-pointer hover:bg-fg/[0.03]"
-      style={{
-        width: totalGridWidth,
-        height: ROW_H_ACTIVITEIT,
-        borderBottom: isLastRow
-          ? "2px solid rgb(var(--fg-rgb) / 0.06)"
-          : "1px solid rgb(var(--fg-rgb) / 0.03)",
-        background: "rgb(var(--fg-rgb) / 0.015)",
-        opacity,
-      }}
+      onDoubleClick={onOpen}
+      className="flex cursor-pointer"
+      data-activiteit-row={activiteit.id}
+      style={{ width: totalGridWidth, height: ROW_H_ACTIVITEIT, background: "var(--ov-row-act)", opacity }}
     >
       {slots.map((s) => {
-        // Aggregate over all (wnr,d) pairs in this slot
+        // Alle (week, dag)-paren in dit vakje samen
         let firstColorHex: string | null = null;
-        let aggMonteurIds = new Set<string>();
+        const aggMonteurIds = new Set<string>();
         let hasConflict = false;
         const conflictMids: string[] = [];
         const conflictReasonsByMid = new Map<string, "dubbel" | "verlof" | "vrije_dag">();
@@ -4003,13 +3441,24 @@ function ActiviteitCellsRow({
         }
 
         const monteurIds = Array.from(aggMonteurIds);
-        const todayBg = s.isToday && !firstColorHex ? BG_TODAY : undefined;
-        const groupBg = s.isCurrentGroup && !firstColorHex && !s.isToday ? BG_CURRENT_GROUP : undefined;
+        const bekendeIds = monteurIds.filter((mid) => monteurById.has(mid));
+        const namen = bekendeIds.map((mid) => monteurById.get(mid)!.naam);
+        const shown = bekendeIds.length > 2 ? bekendeIds.slice(0, 1) : bekendeIds;
+        const meer = bekendeIds.length - shown.length;
+        const conflictTip = hasConflict
+          ? `Conflict: ${conflictMids
+              .map((mid) => {
+                const naam = monteurById.get(mid)?.naam ?? "?";
+                const r = conflictReasonsByMid.get(mid);
+                return `${naam} (${r === "verlof" ? "verlof" : r === "vrije_dag" ? "vrije dag" : "dubbel ingepland"})`;
+              })
+              .join(", ")}`
+          : undefined;
 
         return (
           <div
             key={s.index}
-            className="relative"
+            className="relative flex items-center justify-center"
             data-grid-cell="activiteit"
             data-slot={s.index}
             data-today={s.isToday ? "1" : "0"}
@@ -4017,90 +3466,54 @@ function ActiviteitCellsRow({
             data-last-in-group={s.isLastInGroup ? "1" : "0"}
             data-has-conflict={hasConflict ? "1" : "0"}
             data-has-color={firstColorHex ? "1" : "0"}
+            onClick={firstColorHex ? () => onSelectSlot(s.index) : undefined}
             style={{
               width: cellW,
+              flex: "none",
               height: ROW_H_ACTIVITEIT,
-              borderRight: s.isLastInGroup ? BORDER_GROUP_RIGHT : BORDER_CELL_RIGHT,
-              borderBottom: BORDER_CELL_BOTTOM,
-              background: hasConflict
-                ? "rgba(239,68,68,0.18)"
-                : firstColorHex
-                  ? hexToRgba(firstColorHex, 0.45)
-                  : (todayBg ?? groupBg),
-              borderLeft: hasConflict
-                ? "2px solid #ef4444"
-                : firstColorHex
-                  ? `2px solid ${firstColorHex}`
-                  : undefined,
-              boxShadow: hasConflict
-                ? "inset 0 0 0 1px rgba(239,68,68,0.55)"
-                : undefined,
+              marginLeft: gap > 0 && s.index > 0 && s.index % DAYS_PER_WEEK === 0 ? gap : 0,
+              borderLeft: BORDER_CELL_RIGHT,
+              borderRight: gap > 0 && s.isLastInGroup ? BORDER_CELL_RIGHT : undefined,
+              background: s.isToday ? BG_TODAY : undefined,
             }}
-            title={
-              hasConflict
-                ? `Conflict: ${conflictMids
-                    .map((mid) => {
-                      const naam = monteurById.get(mid)?.naam ?? "?";
-                      const r = conflictReasonsByMid.get(mid);
-                      return `${naam} (${r === "verlof" ? "verlof" : r === "vrije_dag" ? "vrije dag" : "dubbel ingepland"})`;
-                    })
-                    .join(", ")}`
-                : undefined
-            }
           >
-            {hasConflict && (
+            {firstColorHex && (
               <div
-                className="absolute right-0.5 top-0.5 flex h-3 w-3 items-center justify-center rounded-full"
+                aria-label={`${activiteit.naam}: ${namen.length ? namen.join(" en ") : "zonder monteur"}${hasConflict ? ", conflict" : ""}`}
+                title={conflictTip ?? (namen.length ? namen.join(", ") : "Zonder monteur / extern")}
                 style={{
-                  background: "#ef4444", color: "#fff",
-                  fontSize: 8, fontWeight: 700, lineHeight: 1,
+                  height: 26,
+                  width: cellW - 4,
+                  borderRadius: 7,
+                  boxSizing: "border-box",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 2,
+                  overflow: "hidden",
+                  background: monteurIds.length ? `rgb(${triplet} / var(--ov-tint-strong))` : "transparent",
+                  border: hasConflict
+                    ? "2px solid var(--ov-conflict)"
+                    : monteurIds.length
+                      ? `1px solid rgb(${triplet} / var(--ov-tint-border))`
+                      : "1px dashed var(--ov-edge)",
+                  // Activiteitkleur uit Plannen blijft zichtbaar als smalle streep onderaan.
+                  boxShadow: `inset 0 -3px 0 ${firstColorHex}`,
                 }}
               >
-                !
-              </div>
-            )}
-            {monteurIds.length > 0 && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="flex">
-                  {monteurIds.slice(0, 2).map((mid, idx) => {
-                    const m = monteurById.get(mid);
-                    if (!m) return null;
-                    const isS = m.type === "schakelmonteur";
-                    return (
-                      <div
-                        key={mid}
-                        className="flex items-center justify-center rounded-full"
-                        style={{
-                          width: 16, height: 16,
-                          background: isS ? "var(--schakel-bg)" : "var(--monteur-bg)",
-                          color: isS ? "var(--schakel-fg)" : "var(--monteur-fg)",
-                          fontSize: 6, fontWeight: 700,
-                          border: "1px solid rgb(var(--surface-rgb) / 0.5)",
-                          marginLeft: idx === 0 ? 0 : -4,
-                        }}
-                        title={m.naam}
-                      >
-                        {initialen(m.naam)}
-                      </div>
-                    );
-                  })}
-                  {monteurIds.length > 2 && (
-                    <div
-                      className="flex items-center justify-center rounded-full"
-                      style={{
-                        width: 16, height: 16,
-                        background: "rgb(var(--fg-rgb) / 0.55)",
-                        color: "var(--surface-solid)",
-                        fontSize: 6, fontWeight: 700,
-                        border: "1px solid rgb(var(--surface-rgb) / 0.5)",
-                        marginLeft: -4,
-                      }}
-                      title={`+${monteurIds.length - 2} meer`}
-                    >
-                      +{monteurIds.length - 2}
-                    </div>
-                  )}
-                </div>
+                {shown.map((mid) => {
+                  const m = monteurById.get(mid);
+                  if (!m) return null;
+                  return <Avatar key={mid} naam={m.naam} size={avatar} conflict={conflictMids.includes(mid)} />;
+                })}
+                {meer > 0 && (
+                  <span
+                    style={{ fontSize: 10, fontWeight: 700, color: "var(--ov-text2)" }}
+                    title={`+${meer} meer: ${namen.slice(shown.length).join(", ")}`}
+                  >
+                    +{meer}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -4412,9 +3825,9 @@ function GanttPrintMenu({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={busy} className="h-8 font-display font-semibold">
+        <button type="button" disabled={busy} className="ov-btn ov-btn-outline">
           <Printer className="h-4 w-4" /> Gantt printen
-        </Button>
+        </button>
       </DialogTrigger>
       <DialogContent className="flex max-h-[92vh] w-[calc(100vw-1rem)] max-w-[820px] flex-col gap-0 overflow-hidden p-0 sm:rounded-lg">
         <DialogHeader className="border-b px-5 py-4 pr-12 text-left">
