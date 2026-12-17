@@ -1,5 +1,10 @@
 # Roadmap
 
+## Projecten — volledige planning laden
+- [x] Alle projecten, opdrachtgevers, weken, activiteiten en gekleurde cellen deterministisch gepagineerd laden
+- [x] Alleen volledige snapshots publiceren, met Nederlandse foutmelding en opnieuw proberen zonder valse lege planning
+- [x] Gerichte regressietests, volledige suite, automatische build en synthetische desktop-QA (285 tests; >1000 weken/activiteiten/cellen, latere-paginafout en retry, benoemde cases en echte lege records; bestaande 7/28-daagse groepering behouden; login en REST volledig gesimuleerd, geen database of hoofdversie geraakt)
+
 ## Overzicht — subtiele NetCare N
 - [x] Alleen expliciete NetCare-activiteiten als unieke project/datum-markering, zonder gegevenswijzigingen
 - [x] Exacte datums/niveaus in projectrijen, ingeklapte groepen en bestaande mobiele dagkaarten

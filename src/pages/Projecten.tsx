@@ -30,6 +30,7 @@ import { assessPlanningRange, type PlanningWeek } from "@/lib/planning-safety";
 import { buildProjectCellDates } from "@/lib/project-overview-sort";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isoWeekPartsOf } from "@/lib/planning-types";
+import { fetchProjectenSnapshot, projectenPlanningGroup } from "@/lib/projecten-data";
 
 type Status = "concept" | "gepland" | "in_uitvoering" | "on_hold" | "afgerond";
 
@@ -87,8 +88,6 @@ const statusStyle = (s: Status | null): React.CSSProperties => {
   return { backgroundColor: "rgb(var(--fg-rgb) / 0.08)", color: "rgb(var(--fg-rgb) / 0.6)" };
 };
 
-const DAY_MS = 86_400_000;
-
 /** Mobiel: eerstvolgende geplande dag, anders "Afgelopen" met laatste dag. */
 function mobilePlanningLabel(dates: number[] | undefined): string {
   if (!dates || dates.length === 0) return "Geen planning";
@@ -128,6 +127,8 @@ const Projecten = () => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [opdrachtgevers, setOpdrachtgevers] = useState<Opdrachtgever[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [hasCompleteSnapshot, setHasCompleteSnapshot] = useState(false);
   const [creating, setCreating] = useState(false);
   const [wekenByProject, setWekenByProject] = useState<Map<string, PlanningWeek[]>>(new Map());
   const [cellDates, setCellDates] = useState<Map<string, number[]>>(new Map());
@@ -138,45 +139,38 @@ const Projecten = () => {
   const [zoek, setZoek] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
 
-  const loadAll = async () => {
+  const loadAll = async (signal = new AbortController().signal) => {
     setLoading(true);
-    const [pRes, oRes, wRes, aRes, cRes] = await Promise.all([
-      supabase.from("projecten").select("*").order("created_at", { ascending: false }),
-      supabase.from("opdrachtgevers").select("id, naam").order("positie"),
-      supabase.from("project_weken").select("id, project_id, jaar, week_nr"),
-      supabase.from("project_activiteiten").select("id, project_id"),
-      supabase
-        .from("planning_cellen")
-        .select("activiteit_id, week_id, dag_index")
-        .not("kleur_code", "is", null),
-    ]);
-    if (pRes.error) toast.error("Kon projecten niet laden");
-    else setProjects((pRes.data ?? []) as unknown as Project[]);
-    if (!oRes.error) setOpdrachtgevers((oRes.data ?? []) as Opdrachtgever[]);
-    if (!wRes.error) {
-      const rows = (wRes.data ?? []) as { id: string; project_id: string; jaar: number; week_nr: number }[];
+    try {
+      const snapshot = await fetchProjectenSnapshot(signal);
+      if (signal.aborted) return;
+
       const map = new Map<string, PlanningWeek[]>();
-      for (const row of rows) {
+      for (const row of snapshot.weken) {
         const list = map.get(row.project_id) ?? [];
         list.push({ jaar: row.jaar, week_nr: row.week_nr });
         map.set(row.project_id, list);
       }
+
+      // Publiceer uitsluitend een volledige snapshot; bij een fout blijft de vorige geldige staan.
+      setProjects(snapshot.projecten as unknown as Project[]);
+      setOpdrachtgevers(snapshot.opdrachtgevers as Opdrachtgever[]);
       setWekenByProject(map);
-      if (!aRes.error && !cRes.error) {
-        setCellDates(
-          buildProjectCellDates(
-            rows,
-            (aRes.data ?? []) as { id: string; project_id: string | null }[],
-            (cRes.data ?? []) as { activiteit_id: string | null; week_id: string | null; dag_index: number }[],
-          ),
-        );
-      }
+      setCellDates(buildProjectCellDates(snapshot.weken, snapshot.activiteiten, snapshot.cellen));
+      setHasCompleteSnapshot(true);
+      setLoadError(false);
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+      setLoadError(true);
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-    setLoading(false);
   };
 
   useEffect(() => {
-    loadAll();
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const opdrachtgeverById = useMemo(() => {
@@ -221,21 +215,11 @@ const Projecten = () => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const todayMs = today.getTime();
-    const weekMs = todayMs + 7 * DAY_MS;
-    const monthMs = todayMs + 28 * DAY_MS;
 
     const buckets = new Map<GroupKey, Project[]>(GROUPS.map((g) => [g.key, [] as Project[]]));
 
     for (const p of filtered) {
-      const dates = cellDates.get(p.id);
-      let key: GroupKey = "geen";
-      if (dates && dates.length > 0) {
-        const nextFuture = dates.find((d) => d >= todayMs);
-        if (nextFuture == null) key = "verleden";
-        else if (nextFuture < weekMs) key = "deze_week";
-        else if (nextFuture < monthMs) key = "binnenkort";
-        else key = "later";
-      }
+      const key = projectenPlanningGroup(cellDates.get(p.id), todayMs);
       buckets.get(key)!.push(p);
     }
 
@@ -312,6 +296,19 @@ const Projecten = () => {
         </Button>
       </div>
 
+      {loadError && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-foreground">
+          <span>
+            {hasCompleteSnapshot
+              ? "Projecten niet vernieuwd — je ziet de laatst volledig geladen planning."
+              : "Projecten niet geladen. De planning kon niet volledig worden opgehaald."}
+          </span>
+          <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void loadAll()}>
+            Opnieuw proberen
+          </Button>
+        </div>
+      )}
+
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {STATUS_FILTERS.map((f) => (
@@ -353,8 +350,8 @@ const Projecten = () => {
         </div>
       </div>
 
-      {loading ? (
-        <BlockLoader />
+      {!hasCompleteSnapshot ? (
+        loading ? <BlockLoader /> : null
       ) : filtered.length === 0 ? (
         <div className="surface-card flex flex-col items-center justify-center px-6 py-20 text-center">
           <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-primary">
