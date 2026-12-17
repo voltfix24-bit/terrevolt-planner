@@ -12,7 +12,7 @@ export function OverzichtLegend({ opdrachtgevers }: { opdrachtgevers: { naam: st
       <span style={item}><span style={{ width: 18, height: 10, borderRadius: 4, border: "1px dashed var(--ov-text3)" }} />zonder monteur / extern</span>
       <span style={item}><span style={{ width: 18, height: 10, borderRadius: 4, border: "2px solid var(--ov-conflict)" }} />dubbel gepland / conflict</span>
       <span style={item}><span style={{ width: 18, height: 10, borderRadius: 4, border: "1px solid rgb(245 180 0 / 0.6)", background: "repeating-linear-gradient(135deg, rgb(245 180 0 / 0.35) 0 3px, transparent 3px 6px)" }} />afwezig</span>
-      <span style={{ marginLeft: "auto" }}>Weekenden ingeklapt · klik op een blok of project · dubbelklik opent het project</span>
+      <span style={{ marginLeft: "auto" }}>Weekenden ingeklapt · klik op een blok voor details · dubbelklik of klik op de projectnaam opent het project</span>
     </div>
   );
 }

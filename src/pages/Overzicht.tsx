@@ -360,6 +360,8 @@ export default function Overzicht() {
   const [zoom, setZoom] = useState<"3wkn" | "11wkn">("11wkn");
   const [panelOpen, setPanelOpen] = useState(true);
   const [selected, setSelected] = useState<SelectedBlock | null>(null);
+  // De selectie wijst naar vakjes van de zichtbare periode; bij bladeren of zoomen vervalt ze.
+  useEffect(() => { setSelected(null); }, [startWeek, jaar, scale, zoom]);
 
   const { snapshot, error: loadError, isFetching, refresh, refreshAfterEdit } = useOverviewData(jaar);
   const projecten = (snapshot?.projecten ?? []) as Project[];
@@ -1871,6 +1873,8 @@ export default function Overzicht() {
   const selectedProjectId = selected ? (selected.kind === "monteur" ? selected.projectIds[0] : selected.projectId) : undefined;
   const detail = useMemo<OverzichtDetail | null>(() => {
     if (!selected || !selectedProjectId || slots.length === 0) return null;
+    // Vakje niet meer in beeld (bijv. minder weken doordat het paneel opent): niets tonen.
+    if (selected.endSlot >= slots.length) return null;
     const p = projectById.get(selectedProjectId);
     if (!p) return null;
     const start = Math.max(0, Math.min(selected.startSlot, slots.length - 1));
@@ -3340,7 +3344,7 @@ function MonteurCellsRow({
         const tip = hidden
           ? "Onleesbaar gemaakt project"
           : projCount > 1
-            ? s.projectIds.map((pid) => projectById.get(pid)?.case_nummer ?? pid.slice(0, 6)).join(", ")
+            ? s.projectIds.map((pid) => (hiddenProjectIds.has(pid) ? "onleesbaar" : projectById.get(pid)?.case_nummer ?? pid.slice(0, 6))).join(", ")
             : p?.case_nummer || p?.station_naam
               ? `${p?.case_nummer ?? ""} — ${p?.station_naam ?? ""}${isConcept ? " · concept-reservering" : ""} · klik voor details, dubbelklik om te openen`
               : "";

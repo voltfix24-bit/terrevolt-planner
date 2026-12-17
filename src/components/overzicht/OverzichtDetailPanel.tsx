@@ -39,7 +39,7 @@ export function OverzichtDetailPanel({ detail, onOpenProject, onSluiten }: {
           ) : (
             <>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "var(--ov-text)" }}>Details</h2>
-              <div style={{ fontSize: 13, color: "var(--ov-text3)", marginTop: 6 }}>Klik op een blok of project om de details te zien.</div>
+              <div style={{ fontSize: 13, color: "var(--ov-text3)", marginTop: 6 }}>Klik op een blok in de tijdlijn om de details te zien.</div>
             </>
           )}
         </div>
