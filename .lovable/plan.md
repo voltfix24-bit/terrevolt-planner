@@ -71,16 +71,17 @@ De desktop-Overzichtpagina krijgt het uiterlijk van het aangeleverde ontwerp (ko
 - Nieuw `src/components/overzicht/`: `OverzichtHeader`, `OverzichtKpis`, `OverzichtDetailPanel`, `OverzichtLegend`, `OpdrachtgeverChips`, `Avatar` — alleen weergave, krijgen waarden en handlers als props.
 - Nieuw `src/lib/overview-v2.ts` + test — pure afleidingen: initialen, bloklabel, opdrachtgeverkleur, tegelcijfers, dagbelasting, weekend-geometrie.
 - `index.html` — twee lettertypes toevoegen.
-- `src/lib/overview-data.ts` — alleen als keuze 1 hieronder wordt goedgekeurd.
+- `src/lib/overview-data.ts` en `use-overview-data` — niet aangepast.
 - `AGENTS.md`, `roadmap.md`, memory — afspraken en voortgang bijwerken.
 
-## Keuzes om te bevestigen
-1. **Adres voor label en Route.** De pagina laadt nu alleen de projectnaam (bijv. "Lammerenhof 14 - Zevenaar"); straat, postcode en plaats staan wel in de projecten (plaats bij 48 van 55, straat bij 34 van 55) maar worden niet opgehaald. Voorstel: deze drie velden toevoegen aan de bestaande projectenvraag (geen nieuwe vraag, geen databasewijziging). Zonder akkoord: label en Route op basis van de projectnaam.
-2. **Opdrachtgeverkleur.** In de gegevens staat geen kleur per opdrachtgever. De vijf opgegeven kleuren worden op naam gekoppeld; een nieuwe opdrachtgever krijgt automatisch een vaste kleur uit een reservepalet.
-3. **11 wkn.** Blijft de huidige automatische breedte: het aantal weken volgt de schermbreedte (4–26), ook als de knop "11 wkn" heet. Het detailpaneel neemt 300–360 px; het krijgt een sluitkruisje zodat de tijdlijn de volle breedte kan gebruiken.
-4. **Statussen "In uitvoering" en "Afgerond"** staan niet in het ontwerp: In uitvoering krijgt de groene pil, Afgerond een neutrale grijze.
+## Vastgelegde keuzes
+1. **Adres voor label en Route.** `overview-data.ts` wordt niet aangepast en er worden geen extra velden opgehaald. Bloklabel en Route werken op basis van de projectnaam (`station_naam`).
+2. **Opdrachtgeverkleur.** De vijf opgegeven kleuren worden op naam gekoppeld; een nieuwe opdrachtgever krijgt automatisch een vaste kleur uit een reservepalet.
+3. **11 wkn.** Automatisch zoals nu: het aantal weken volgt de schermbreedte. Het detailpaneel krijgt een sluitkruisje.
+4. **Statussen.** In uitvoering krijgt de groene pil, Afgerond een neutrale grijze.
 5. **Tegel Dubbel gepland** telt monteurs met dubbele planning; verlof- en vrije-dagconflicten blijven in de melding en in de cellen.
-6. **Bij een niet-doorklikbaar tijdvak** (Kwartaal/Jaar) toont het paneel de periode van het vakje.
+6. **Kwartaal/Jaar.** Bij een niet-doorklikbaar tijdvak toont het paneel de periode van het vakje.
+7. **Uitvoering.** Na goedkeuring worden de drie fases achter elkaar gebouwd, zonder testaccounts en zonder iets in de planning te wijzigen.
 
 ## Technische details
 - **3 wkn**: zelfde `maand`-schaal en slotopbouw, met een vast aantal van 3 weken en een celbreedte die het raster vult; een weergavekeuze naast `scale`, geen nieuwe datalogica. Slepen werkt daardoor ook in 3 wkn.
@@ -89,7 +90,8 @@ De desktop-Overzichtpagina krijgt het uiterlijk van het aangeleverde ontwerp (ko
 - **Dubbel gepland / detailpaneel**: uit `monteurSlotDubbel`, `dayConflictReasons`, `monteurDayProjects`, `onHoldCelIds`; "Vrij in die periode" uit `monteurSlotProjects` en afwezigheid.
 - **Vrije capaciteit**: uit `monteurVrijeDagen`. **Projecten in beeld / chips**: uit `visibleProjecten`, `groupedProjecten`, `projectSlotsFilled`; chips zetten `filterOpdrachtgeverId`.
 - **Gedeelde rijreeks** `projectDisplayItems` blijft de enige bron voor linker- en rechterzijde.
-- **Route**: opent `https://www.google.com/maps/dir/?api=1&destination=…` in een nieuw tabblad.
+- **Bloklabel**: afgeleid uit `station_naam` (deel voor en na het scheidingsteken waar aanwezig, anders de hele naam).
+- **Route**: opent `https://www.google.com/maps/dir/?api=1&destination=…` met de projectnaam in een nieuw tabblad.
 - **Selectie**: één nieuwe UI-state `selectedBlock` (monteur/project + dagbereik); wijzigt niets in de planning.
 
 ## Controle per fase
