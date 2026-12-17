@@ -29,27 +29,30 @@ describe("bloklabel uit de projectnaam", () => {
     expect(splitLocatie("Clakenweg 102a (7 001 639)")).toEqual({ locatie: "Clakenweg 102a", plaats: "" });
     expect(splitLocatie(null)).toEqual({ locatie: "", plaats: "" });
   });
-  it("toont bij 3+ dagen locatie · plaats, bij 2 dagen de plaats en bij 1 dag niets", () => {
+  it("toont een klusnaam en voor één dag een korte kluscode", () => {
     expect(blokLabel("Lammerenhof 14 - Zevenaar", 3)).toBe("Lammerenhof 14 · Zevenaar");
-    expect(blokLabel("Lammerenhof 14 - Zevenaar", 2)).toBe("Zevenaar");
-    expect(blokLabel("Lammerenhof 14 - Zevenaar", 1)).toBe("");
+    expect(blokLabel("Lammerenhof 14 - Zevenaar", 2)).toBe("Lammerenhof 14");
+    expect(blokLabel("Lammerenhof 14 - Zevenaar", 1)).toBe("LAM");
+    expect(blokLabel("Zanderskamp 1, Doesburg", 1)).toBe("ZAN");
+    expect(blokLabel("Bolderik", 1)).toBe("BOL");
+    expect(blokLabel(null, 1)).toBe("KLU");
     expect(blokLabel("Clakenweg 102a (7 001 639)", 2)).toBe("Clakenweg 102a");
   });
 });
 
 describe("opdrachtgeverkleur", () => {
   it("koppelt de vaste kleuren op naam", () => {
-    expect(opdrachtgeverKleur("van Gelder")).toBe("#ED93B1");
-    expect(opdrachtgeverKleur("Circet")).toBe("#AFA9EC");
-    expect(opdrachtgeverKleur("Heijmans")).toBe("#85B7EB");
-    expect(opdrachtgeverKleur("NH Montage")).toBe("#9FE1CB");
-    expect(opdrachtgeverKleur("Hanab Distribution B.V.")).toBe("#D9D9D9");
+    expect(opdrachtgeverKleur("van Gelder")).toBe("#B42336");
+    expect(opdrachtgeverKleur("Circet")).toBe("#00637C");
+    expect(opdrachtgeverKleur("Heijmans")).toBe("#A95700");
+    expect(opdrachtgeverKleur("NH Montage")).toBe("#464B55");
+    expect(opdrachtgeverKleur("Hanab Distribution B.V.")).toBe("#00416E");
   });
   it("geeft een nieuwe opdrachtgever steeds dezelfde reservekleur", () => {
     const kleur = opdrachtgeverKleur("Nieuwe Klant BV");
     expect(kleur).toMatch(/^#[0-9A-F]{6}$/i);
     expect(opdrachtgeverKleur("nieuwe klant bv")).toBe(kleur);
-    expect(["#ED93B1", "#AFA9EC", "#85B7EB", "#9FE1CB", "#D9D9D9"]).not.toContain(kleur);
+    expect(["#B42336", "#00637C", "#A95700", "#464B55", "#00416E"]).not.toContain(kleur);
   });
 });
 

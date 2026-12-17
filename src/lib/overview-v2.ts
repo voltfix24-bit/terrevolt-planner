@@ -45,21 +45,21 @@ export function splitLocatie(naam: string | null | undefined): { locatie: string
   return { locatie: clean.slice(0, at).trim(), plaats: clean.slice(at + sepLen).trim() };
 }
 
-/** 3+ dagen "locatie · plaats", 2 dagen alleen de plaats, 1 dag geen tekst (alleen de stip). */
+/** Eén dag krijgt een herkenbare kluscode; langere blokken behouden de locatie. */
 export function blokLabel(naam: string | null | undefined, dagen: number): string {
   const { locatie, plaats } = splitLocatie(naam);
+  if (dagen <= 1) return (locatie || plaats || "Klus").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 3).toUpperCase();
   if (dagen >= 3) return plaats ? `${locatie} · ${plaats}` : locatie;
-  if (dagen === 2) return plaats || locatie;
-  return "";
+  return locatie || plaats || "Klus";
 }
 
 // ---------- Opdrachtgeverkleur ----------
 const VASTE_KLEUREN: Array<[string, string]> = [
-  ["gelder", "#ED93B1"],
-  ["circet", "#AFA9EC"],
-  ["heijmans", "#85B7EB"],
-  ["nh montage", "#9FE1CB"],
-  ["hanab", "#D9D9D9"],
+  ["gelder", "#B42336"],
+  ["circet", "#00637C"],
+  ["heijmans", "#A95700"],
+  ["nh montage", "#464B55"],
+  ["hanab", "#00416E"],
 ];
 const RESERVE_KLEUREN = ["#F5C4A1", "#B8E08A", "#F2E08A", "#8FD3E8", "#E3A9E0", "#C7B299"];
 export const KLEUR_ZONDER_OPDRACHTGEVER = "#9DB8D6";

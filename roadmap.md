@@ -1,5 +1,10 @@
 # Roadmap
 
+## Overzicht — opdrachtgeverkleur en kluslabels
+- [x] Altijd korte kluslabels, gedeeld kleurenpalet en duidelijke concept/extern-legenda
+- [x] Selectie tussen monteurs en projecten koppelen, opdrachtgeverwerk uitlichten
+- [x] Tests en alleen-lezen browsercontrole (296 tests; labels, linkerrand, wederzijdse selectie en Van Gelder-kleur gecontroleerd; geen planningswijzigingen)
+
 ## Overzicht (desktop) — nieuwe interface
 - [x] Fase 1: eigen kleuren licht/donker, kop met periodeknoppen (3 wkn, 11 wkn, Kwartaal, Jaar), KPI-tegels, meldingen en monteur-tijdlijn met weekendkolom
 - [x] Fase 2: projectensectie met opdrachtgeverrijen, dagbelasting, statuspillen, gevulde/gestippelde/conflictblokken en activiteitregels met avatars

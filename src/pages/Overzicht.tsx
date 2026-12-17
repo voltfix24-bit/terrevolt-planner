@@ -360,6 +360,7 @@ export default function Overzicht() {
   const [zoom, setZoom] = useState<"3wkn" | "11wkn">("11wkn");
   const [panelOpen, setPanelOpen] = useState(true);
   const [selected, setSelected] = useState<SelectedBlock | null>(null);
+  const [highlightOpdrachtgeverId, setHighlightOpdrachtgeverId] = useState<string | null>(null);
   // De selectie wijst naar vakjes van de zichtbare periode; bij bladeren of zoomen vervalt ze.
   useEffect(() => { setSelected(null); }, [startWeek, jaar, scale, zoom]);
 
@@ -1854,8 +1855,18 @@ export default function Overzicht() {
 
   const selectBlock = useCallback((sel: SelectedBlock) => {
     setSelected(sel);
+    setHighlightOpdrachtgeverId(null);
+    const pid = sel.kind === "monteur" ? sel.projectIds[0] : sel.projectId;
+    const oid = projectById.get(pid)?.opdrachtgever_id;
+    if (oid) setCollapsedOpdrachtgeverGroups((previous) => {
+      if (!previous.has(oid)) return previous;
+      const next = new Set(previous);
+      next.delete(oid);
+      return next;
+    });
+    setProjectenOpen(true);
     setPanelOpen(true);
-  }, []);
+  }, [projectById]);
 
   const toonEersteConflict = () => {
     const first = dubbelPerMonteur[0];
@@ -2180,6 +2191,7 @@ export default function Overzicht() {
             vrijeDagen={monteurVrijeDagen.get(m.id) ?? periodWorkdays}
             kleurVoorProject={kleurVoorProject}
             selectedStart={selected?.kind === "monteur" && selected.monteurId === m.id ? selected.startSlot : -1}
+            highlightedProjectIds={new Set(highlightOpdrachtgeverId ? projecten.filter((p) => p.opdrachtgever_id === highlightOpdrachtgeverId).map((p) => p.id) : selectedProjectId ? [selectedProjectId] : [])}
             onSelect={(seg) => selectBlock({ kind: "monteur", monteurId: m.id, projectIds: seg.projectIds, startSlot: seg.startSlot, endSlot: seg.endSlot })}
             onProjectClick={navigateToProject}
             onConceptClick={navigateToProjectConcept}
@@ -2679,14 +2691,15 @@ export default function Overzicht() {
                     <button
                       key={`group-${group.id}`}
                       type="button"
-                      onClick={() => toggleOpdrachtgeverGroup(group.id)}
+                      onClick={() => { toggleOpdrachtgeverGroup(group.id); setHighlightOpdrachtgeverId(group.id); setSelected(null); }}
                       aria-expanded={!collapsed}
                       data-group-id={group.id}
                       data-group-side="labels"
+                      data-highlighted={highlightOpdrachtgeverId === group.id ? "1" : "0"}
                       aria-label={`${group.naam}: ${collapsed ? "uitklappen" : "inklappen"}`}
                       title={`${group.naam} — ${group.projects.length} ${group.projects.length === 1 ? "project" : "projecten"}`}
                       className="ov-hover flex w-full items-center gap-2 text-left"
-                      style={{ height: ROW_H_GROUP, paddingLeft: sidebarCollapsed ? 6 : 6, paddingRight: 10, borderBottom: LINE, background: "var(--ov-row-group)" }}
+                      style={{ height: ROW_H_GROUP, paddingLeft: sidebarCollapsed ? 6 : 6, paddingRight: 10, borderBottom: LINE, background: "var(--ov-row-group)", boxShadow: highlightOpdrachtgeverId === group.id ? `inset 3px 0 ${kleur}` : undefined }}
                     >
                       {chevron(!collapsed)}
                       <span className="ov-dot" style={{ width: 10, height: 10, background: kleur }} />
@@ -2718,6 +2731,7 @@ export default function Overzicht() {
                     key={p.id}
                     data-project-id={p.id}
                     data-project-side="labels"
+                    data-highlighted={selectedProjectId === p.id ? "1" : "0"}
                     onDragOver={(e) => handleProjectDragOver(e, p.id)}
                     onDrop={(e) => handleProjectDrop(e, p.id)}
                     onDragEnd={handleProjectDragEnd}
@@ -2736,7 +2750,7 @@ export default function Overzicht() {
                         paddingLeft: sidebarCollapsed ? 0 : 4,
                         paddingRight: sidebarCollapsed ? 0 : 34,
                         borderBottom: LINE,
-                        background: selected?.kind === "project" && selected.projectId === p.id ? "rgb(var(--fg-rgb) / 0.05)" : undefined,
+                        background: selectedProjectId === p.id ? `rgb(${hexToTriplet(kleurVoorProject(p.id))} / var(--ov-tint))` : undefined,
                       }}
                     >
                       {sidebarCollapsed ? (
@@ -2870,13 +2884,14 @@ export default function Overzicht() {
                   return (
                     <div
                       key={`group-${group.id}`}
-                      onClick={() => toggleOpdrachtgeverGroup(group.id)}
+                      onClick={() => { toggleOpdrachtgeverGroup(group.id); setHighlightOpdrachtgeverId(group.id); setSelected(null); }}
                       data-group-id={group.id}
                       data-group-side="planning"
+                      data-highlighted={highlightOpdrachtgeverId === group.id ? "1" : "0"}
                       title={`${group.naam}: ${plannedCount} van ${group.projects.length} projecten met planning in de zichtbare periode`}
                       aria-label={`Aantal projecten per dag voor ${group.naam}`}
                       className="relative block cursor-pointer text-left"
-                      style={{ width: totalGridWidth, height: ROW_H_GROUP, borderBottom: LINE, background: "var(--ov-row-group)" }}
+                      style={{ width: totalGridWidth, height: ROW_H_GROUP, borderBottom: LINE, background: "var(--ov-row-group)", boxShadow: highlightOpdrachtgeverId === group.id ? `inset 3px 0 ${kleur}` : undefined }}
                     >
                       {load.map((n, index) => n > 0 && (
                         <span
@@ -2914,11 +2929,11 @@ export default function Overzicht() {
                 const monteurSlots = projectSlotsWithMonteur.get(p.id) ?? EMPTY_SLOT_SET;
                 const pieces = splitSegmentsByFlag(segs, monteurSlots);
                 const triplet = hexToTriplet(kleurVoorProject(p.id));
-                const isSelectedProject = selected?.kind === "project" && selected.projectId === p.id;
+                const isSelectedProject = selectedProjectId === p.id;
                 const selectProjectRange = (startSlot: number, endSlot: number) =>
                   selectBlock({ kind: "project", projectId: p.id, startSlot, endSlot });
                 return (
-                  <div key={p.id} data-project-id={p.id} data-project-side="planning" style={{ filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
+                  <div key={p.id} data-project-id={p.id} data-project-side="planning" data-highlighted={isSelectedProject ? "1" : "0"} style={{ filter: hiddenProjectIds.has(p.id) ? "blur(4px)" : undefined, transition: "filter 0.15s ease" }}>
                     {/* Projectbalk */}
                     <div
                       onClick={(e) => {
@@ -2974,7 +2989,7 @@ export default function Overzicht() {
                                 const segHasConflict =
                                   !!conflictSet &&
                                   [...Array(s.endSlot - s.startSlot + 1)].some((_, off) => conflictSet.has(s.startSlot + off));
-                                const isSel = isSelectedProject && selected.startSlot === s.startSlot && selected.endSlot === s.endSlot;
+                                const isSel = isSelectedProject;
                                 return (
                                   <div
                                     key={i}
@@ -2999,9 +3014,7 @@ export default function Overzicht() {
                                       background: s.flag ? `rgb(${triplet} / var(--ov-tint-strong))` : "transparent",
                                       border: segHasConflict
                                         ? "2px solid var(--ov-conflict)"
-                                        : s.flag
-                                          ? `1px solid rgb(${triplet} / var(--ov-tint-border))`
-                                          : `1px dashed rgb(${triplet} / var(--ov-tint-border))`,
+                                        : `1px ${p.status === "concept" ? "dashed" : "solid"} rgb(${triplet} / var(--ov-tint-border))`,
                                       boxShadow: isSel ? "0 0 0 2px var(--ov-text)" : undefined,
                                     }}
                                     title={
@@ -3090,7 +3103,7 @@ export default function Overzicht() {
       )}
       </div>
 
-      <OpdrachtgeverChips chips={opdrachtgeverChips} actiefId={filterOpdrachtgeverId} onKies={setFilterOpdrachtgeverId} />
+      <OpdrachtgeverChips chips={opdrachtgeverChips} actiefId={filterOpdrachtgeverId} onKies={(id) => { setFilterOpdrachtgeverId(id); setHighlightOpdrachtgeverId(id || null); setSelected(null); }} />
     </div>
   );
 }
@@ -3201,6 +3214,7 @@ function MonteurCellsRow({
   vrijeDagen,
   kleurVoorProject,
   selectedStart,
+  highlightedProjectIds,
   onSelect,
   onProjectClick,
   onConceptClick,
@@ -3218,6 +3232,7 @@ function MonteurCellsRow({
   vrijeDagen: number;
   kleurVoorProject: (projectId: string | null | undefined) => string;
   selectedStart: number;
+  highlightedProjectIds: Set<string>;
   onSelect: (segment: MonteurSegment) => void;
   onProjectClick: (id: string) => void;
   onConceptClick: (id: string) => void;
@@ -3281,7 +3296,7 @@ function MonteurCellsRow({
       })}
 
       {segments.map((s, i) => {
-        const selected = selectedStart === s.startSlot;
+        const selected = selectedStart === s.startSlot || s.projectIds.some((id) => highlightedProjectIds.has(id));
         const w = width(s.startSlot, s.endSlot) - 2;
         const base: React.CSSProperties = {
           left: left(s.startSlot) + 1,
@@ -3299,13 +3314,15 @@ function MonteurCellsRow({
                 <button
                   type="button"
                   data-monteur-block="dubbel"
+                  data-highlighted={selected ? "1" : "0"}
                   aria-label={`${monteur.naam}: dubbel gepland`}
                   onClick={() => onSelect(s)}
                   onDoubleClick={() => open(s)}
                   className="ov-block"
-                  style={{ ...base, justifyContent: "center", padding: 0, background: `rgb(${triplet} / var(--ov-tint))`, border: "2px solid var(--ov-conflict)" }}
+                  style={{ ...base, justifyContent: "flex-start", padding: "0 3px", gap: 2, fontSize: 10, background: `rgb(${triplet} / var(--ov-tint))`, border: "2px solid var(--ov-conflict)" }}
                 >
-                  <span aria-hidden className="ov-bang" style={{ width: 16, height: 16, fontSize: 11 }}>!</span>
+                  <span aria-hidden className="ov-bang" style={{ width: 12, height: 12, fontSize: 10 }}>!</span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{s.projectIds.map((id) => hiddenProjectIds.has(id) ? "…" : blokLabel(projectById.get(id)?.station_naam, 1)).join("/")}</span>
                 </button>
               </HoverCardTrigger>
               <HoverCardContent className="w-auto" side="top">
@@ -3331,18 +3348,21 @@ function MonteurCellsRow({
             </HoverCard>
           );
         }
-        const p = s.projectId ? projectById.get(s.projectId) : null;
+        const primaryProjectId = s.projectId ?? s.projectIds[0];
+        const p = primaryProjectId ? projectById.get(primaryProjectId) : null;
         const isConcept = !!p && p.status === "concept";
-        const hidden = !!s.projectId && hiddenProjectIds.has(s.projectId);
-        const kleur = kleurVoorProject(s.projectId);
+        const hidden = !!primaryProjectId && hiddenProjectIds.has(primaryProjectId);
+        const kleur = kleurVoorProject(primaryProjectId);
         const triplet = hexToTriplet(kleur);
         const projCount = s.projectIds.length;
         const dagen = isMaand ? s.endSlot - s.startSlot + 1 : w >= 130 ? 3 : w >= 70 ? 2 : 1;
-        const label = !isMaand && projCount > 1 ? (w >= 56 ? `${projCount} proj.` : "") : blokLabel(p?.station_naam, dagen);
+        const label = projCount > 1
+          ? s.projectIds.map((id) => hiddenProjectIds.has(id) ? "…" : blokLabel(projectById.get(id)?.station_naam, 1)).join("/")
+          : blokLabel(p?.station_naam, w < 100 ? 1 : dagen);
         const tip = hidden
           ? "Onleesbaar gemaakt project"
           : projCount > 1
-            ? s.projectIds.map((pid) => (hiddenProjectIds.has(pid) ? "onleesbaar" : projectById.get(pid)?.case_nummer ?? pid.slice(0, 6))).join(", ")
+            ? s.projectIds.map((pid) => (hiddenProjectIds.has(pid) ? "onleesbaar" : `${projectById.get(pid)?.case_nummer ?? ""} — ${projectById.get(pid)?.station_naam ?? "Klus"}`)).join(", ")
             : p?.case_nummer || p?.station_naam
               ? `${p?.case_nummer ?? ""} — ${p?.station_naam ?? ""}${isConcept ? " · concept-reservering" : ""} · klik voor details, dubbelklik om te openen`
               : "";
@@ -3351,6 +3371,8 @@ function MonteurCellsRow({
             key={i}
             type="button"
             data-monteur-block="project"
+            data-project-id={s.projectId ?? s.projectIds[0]}
+            data-highlighted={selected ? "1" : "0"}
             aria-label={hidden ? `${monteur.naam}: onleesbaar gemaakt project` : `${monteur.naam}: ${p?.station_naam ?? p?.case_nummer ?? "project"}`}
             onClick={() => onSelect(s)}
             onDoubleClick={() => open(s)}
@@ -3359,12 +3381,14 @@ function MonteurCellsRow({
             style={{
               ...base,
               background: `rgb(${triplet} / var(--ov-tint))`,
-              border: `1px ${isConcept ? "dashed" : "solid"} rgb(${triplet} / var(--ov-tint-border))`,
-              justifyContent: label ? "flex-start" : "center",
-              padding: label ? "0 6px" : 0,
+              border: `1px ${isConcept ? "dashed" : "solid"} rgb(${triplet} / 0.35)`,
+              borderLeft: `3px ${isConcept ? "dashed" : "solid"} ${kleur}`,
+              justifyContent: "flex-start",
+              padding: w < 60 ? "0 2px" : "0 5px",
+              fontSize: w < 60 ? 9 : 12,
+              gap: 0,
             }}
           >
-            <span aria-hidden className="ov-dot" style={{ width: 8, height: 8, background: kleur }} />
             {label && (
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", filter: hidden ? "blur(4px)" : undefined }}>{label}</span>
             )}
