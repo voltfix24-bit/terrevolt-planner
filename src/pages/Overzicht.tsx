@@ -56,7 +56,7 @@ import {
 } from "@/lib/overview-v2";
 import { Avatar } from "@/components/overzicht/Avatar";
 import { OverzichtHeader, type OverzichtZoom } from "@/components/overzicht/OverzichtHeader";
-import { OverzichtKpis, type OverzichtKpiData } from "@/components/overzicht/OverzichtKpis";
+import type { OverzichtKpiData } from "@/components/overzicht/OverzichtKpis";
 import { OverzichtDetailPanel, type OverzichtDetail } from "@/components/overzicht/OverzichtDetailPanel";
 import { OverzichtLegend } from "@/components/overzicht/OverzichtLegend";
 import { OpdrachtgeverChips, type OpdrachtgeverChip } from "@/components/overzicht/OpdrachtgeverChips";
@@ -2390,8 +2390,6 @@ export default function Overzicht() {
           feestdagen={feestdagMap}
         />
       </OverzichtHeader>
-
-      <OverzichtKpis data={kpiData} onToonEersteConflict={toonEersteConflict} />
 
       {/* Verlof-conflict waarschuwing */}
       {verlofConflicten.length > 0 && (
