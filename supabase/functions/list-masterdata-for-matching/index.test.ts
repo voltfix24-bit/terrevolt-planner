@@ -40,9 +40,10 @@ Deno.test("correct geheim -> 200 + exacte top-level keys en recordvelden", async
 
   for (const p of j.projecten) {
     assertEquals(Object.keys(p).sort(), [
-      "case_nummer", "jaar", "planner_id", "postcode", "stad", "station_naam",
+      "case_nummer", "jaar", "opdrachtgever_naam", "planner_id", "postcode", "stad", "station_naam",
       "status", "straat", "urenapp_project_id",
     ]);
+    assert(p.opdrachtgever_naam === null || typeof p.opdrachtgever_naam === "string");
     assert(!("uurtarief" in p));
     assert(!("kostprijs" in p));
   }

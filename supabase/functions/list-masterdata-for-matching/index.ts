@@ -65,9 +65,15 @@ Deno.serve(async (req) => {
 
   const { data: projecten, error: pErr } = await supabase
     .from("projecten")
-    .select("id, case_nummer, station_naam, straat, postcode, stad, jaar, status, urenapp_project_id")
+    .select("id, case_nummer, station_naam, straat, postcode, stad, jaar, status, urenapp_project_id, opdrachtgever_id")
     .order("case_nummer", { ascending: true });
   if (pErr) return json(500, { error: "DB error (projecten)" });
+
+  const { data: opdrachtgevers, error: oErr } = await supabase
+    .from("opdrachtgevers")
+    .select("id, naam");
+  if (oErr) return json(500, { error: "DB error (opdrachtgevers)" });
+  const opdrachtgeverNamen = new Map((opdrachtgevers ?? []).map((o) => [o.id, o.naam]));
 
   const { data: monteurs, error: mErr } = await supabase
     .from("monteurs")
@@ -86,6 +92,7 @@ Deno.serve(async (req) => {
       jaar: p.jaar,
       status: p.status,
       urenapp_project_id: p.urenapp_project_id,
+      opdrachtgever_naam: opdrachtgeverNamen.get(p.opdrachtgever_id) ?? null,
     })),
     monteurs: (monteurs ?? []).map((m) => ({
       planner_id: m.id,
